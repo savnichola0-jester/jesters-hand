@@ -15,7 +15,17 @@ const fragment = Symbol('fragment');
 const flatten = value => Array.isArray(value)
   ? Object.assign({}, ...value.map(flatten)) : value || {};
 const react = {
-  Children: { map: (children, fn) => [children].flat(Infinity).map(fn) },
+  Children: {
+    map: (children, fn) => [children].flat(Infinity).map(fn),
+    toArray: children => [children].flat(Infinity).filter(child => child != null && typeof child !== 'boolean'),
+  },
+  isValidElement: child => !!child && typeof child === 'object' && 'props' in child,
+  createContext: initial => {
+    const context = { value: initial };
+    context.Provider = ({ value, children }) => { context.value = value; return children; };
+    return context;
+  },
+  useContext: context => context.value,
   useState: value => [value, () => {}],
   useEffect: () => {},
 };
@@ -33,6 +43,7 @@ vm.runInNewContext(ts.transpileModule(source, {
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: fragment };
     if (name === 'react-native') return native;
     if (name === '@/lib/recruitService') return { getRecruitPhotoUri: async () => null };
+    if (name === './DeskPhotoImage') return { __esModule: true, default: () => null };
     throw new Error(`Unexpected dependency ${name}`);
   },
 });
@@ -134,14 +145,32 @@ function audit(tree, fontScale, errors, parentId = '') {
 }
 
 let cases = 0;
+const render = (content, editable = false) => expand(jsx(module.exports.default, { width: 390, content, editable }));
+const textOf = nodes => nodes.map(node => typeof node === 'object'
+  ? textOf(node.children) : String(node)).join(' ');
+const emptyView = textOf(render({ text: {}, photos: {} }));
+assert.ok(!emptyView.includes('QUICK NEWS') && !emptyView.includes('Quick News'));
+assert.ok(!emptyView.includes('PHOTO HERE') && !emptyView.includes('MAIN HEADLINE GOES HERE'));
+assert.ok(!emptyView.includes('Special Feature') && !emptyView.includes('Archive Spotlight'));
+const emptyEdit = textOf(render({ text: {}, photos: {} }, true));
+assert.ok(emptyEdit.includes('Quick News') && emptyEdit.includes('MAIN HEADLINE GOES HERE'));
+assert.ok(emptyEdit.includes('TAP TO ADD PHOTO') && emptyEdit.includes('People I Trust'));
+const partialView = textOf(render({ text: { main_headline: 'My real headline', quick_news_2: 'One real update' }, photos: {} }));
+assert.ok(partialView.includes('My real headline') && partialView.includes('One real update') && partialView.includes('Quick News'));
+assert.ok(!partialView.includes('Quick headline or update one') && !partialView.includes('Announcements') && !partialView.includes('PHOTO HERE'));
+const photoOnly = textOf(render({ text: {}, photos: { trusted_people_photo: 'jhmedia://test/photo.jpg' } }));
+assert.ok(photoOnly.includes('People I Trust'));
+assert.ok(!photoOnly.includes('Submit a Whisper'));
+console.log('PASS: blank sections/fields/photos hidden in view mode; retained in edit mode; partially filled and photo-only sections preserved.');
 for (const width of [320, 360, 390, 430, 724]) {
   for (const fontScale of [1, 1.3, 2]) {
     for (const longCopy of [false, true]) {
+      for (const editable of [false, true]) {
       const text = new Proxy({}, { get: (_, field) => longCopy
         ? `${String(field)} — A longer newspaper paragraph with several sentences that should make this field grow without covering the next story. `.repeat(3)
         : undefined });
       const elements = expand(jsx(module.exports.default, {
-        width, content: { text, photos: {} }, editable: true,
+        width, content: { text, photos: {} }, editable,
       }));
       const tree = build(elements[0], fontScale);
       tree.node.calculateLayout(width, undefined, Yoga.DIRECTION_LTR);
@@ -150,6 +179,7 @@ for (const width of [320, 360, 390, 430, 724]) {
       tree.node.freeRecursive();
       assert.equal(errors.length, 0, `width=${width}, fontScale=${fontScale}, longCopy=${longCopy}\n${errors.slice(0, 12).join('\n')}`);
       cases++;
+      }
     }
   }
 }

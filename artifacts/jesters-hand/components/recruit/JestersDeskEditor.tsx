@@ -14,6 +14,7 @@ import { BUTTON_ACCENT, BUTTON_ACCENT_SOFT } from '@/lib/buttonAccent';
 import { appWindow } from '@/lib/appWindow';
 import JestersDeskDocument from './JestersDeskTemplate';
 import RecruitViewer from './RecruitViewer';
+import DeskPhotoEditor from './DeskPhotoEditor';
 
 export interface JestersDeskEditorProps {
   visible: boolean;
@@ -56,6 +57,7 @@ export default function JestersDeskEditor({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
+  const [photoField, setPhotoField] = useState<DeskPhotoKey | null>(null);
 
   const openTextEditor = (field: DeskTextKey) => {
     setFieldDraft(content.text[field] ?? '');
@@ -87,8 +89,10 @@ export default function JestersDeskEditor({
       setContent(current => ({
         ...current,
         photos: { ...current.photos, [field]: path },
+        photoAdjustments: { ...current.photoAdjustments, [field]: { zoom: 1, x: 0, y: 0 } },
       }));
       setDirty(true);
+      setPhotoField(field);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The photo could not be uploaded.');
     } finally {
@@ -97,7 +101,7 @@ export default function JestersDeskEditor({
   };
 
   const save = async (publish: boolean) => {
-    if (busy || activeField) return;
+    if (busy || activeField || photoField) return;
     setBusy(publish ? 'Publishing…' : 'Saving draft…');
     setError(null);
     try {
@@ -111,6 +115,8 @@ export default function JestersDeskEditor({
   };
 
   const close = () => {
+    if (busy) return;
+    if (photoField) { setPhotoField(null); return; }
     const pendingTextChanges = activeField !== null
       && fieldDraft !== (content.text[activeField] ?? '');
     if (!dirty && !pendingTextChanges) {
@@ -158,7 +164,7 @@ export default function JestersDeskEditor({
               content={content}
               editable
               onEditText={openTextEditor}
-              onPickPhoto={field => void pickPhoto(field)}
+              onPickPhoto={field => content.photos[field] ? setPhotoField(field) : void pickPhoto(field)}
             />
           </ScrollView>
 
@@ -190,6 +196,36 @@ export default function JestersDeskEditor({
                 </TouchableOpacity>
               </View>
             </View>
+          ) : null}
+
+          {photoField && content.photos[photoField] ? (
+            <DeskPhotoEditor
+              key={`${photoField}:${content.photos[photoField]}`}
+              field={photoField}
+              path={content.photos[photoField]!}
+              initial={content.photoAdjustments?.[photoField]}
+              onCancel={() => setPhotoField(null)}
+              onReplace={() => void pickPhoto(photoField)}
+              onRemove={() => {
+                setContent(current => {
+                  const photos = { ...current.photos };
+                  const photoAdjustments = { ...current.photoAdjustments };
+                  delete photos[photoField];
+                  delete photoAdjustments[photoField];
+                  return { ...current, photos, photoAdjustments };
+                });
+                setDirty(true);
+                setPhotoField(null);
+              }}
+              onApply={adjustment => {
+                setContent(current => ({
+                  ...current,
+                  photoAdjustments: { ...current.photoAdjustments, [photoField]: adjustment },
+                }));
+                setDirty(true);
+                setPhotoField(null);
+              }}
+            />
           ) : null}
 
           {busy ? (

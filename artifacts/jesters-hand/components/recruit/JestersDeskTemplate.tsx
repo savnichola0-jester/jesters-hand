@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   ActivityIndicator, Image, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle,
 } from 'react-native';
 import {
   DeskPhotoKey, DeskTextKey, getRecruitPhotoUri, JestersDeskContent,
 } from '@/lib/recruitService';
+import DeskPhotoImage from './DeskPhotoImage';
 
 const PAPER = '#E9D7B5';
 const PAPER_LIGHT = '#F3E6CC';
@@ -20,8 +21,36 @@ export interface JestersDeskDocumentProps {
   content: JestersDeskContent;
   editable?: boolean;
   compact?: boolean;
+  showPlaceholders?: boolean;
   onEditText?: (field: DeskTextKey) => void;
   onPickPhoto?: (field: DeskPhotoKey) => void;
+}
+
+const DeskVisibility = createContext<{ content: JestersDeskContent; showEmpty: boolean }>({
+  content: { text: {}, photos: {} }, showEmpty: false,
+});
+
+/** Inspect editable descendants, not printed headings, signatures or links. */
+function hasContent(children: React.ReactNode, content: JestersDeskContent): boolean {
+  return React.Children.toArray(children).some(child => {
+    if (!React.isValidElement(child)) return false;
+    const props = child.props as {
+      field?: string; photo?: DeskPhotoKey; title?: string; copy?: DeskTextKey; children?: React.ReactNode;
+    };
+    if (props.field) {
+      return !!content.text[props.field as DeskTextKey]?.trim() || !!content.photos[props.field as DeskPhotoKey];
+    }
+    if (props.photo) {
+      return !!content.photos[props.photo] || !!content.text[props.title as DeskTextKey]?.trim()
+        || !!content.text[props.copy as DeskTextKey]?.trim();
+    }
+    return hasContent(props.children, content);
+  });
+}
+
+function ContentBlock({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  const { content, showEmpty } = useContext(DeskVisibility);
+  return showEmpty || hasContent(children, content) ? <View style={style}>{children}</View> : null;
 }
 
 function niceLabel(key: string): string {
@@ -40,6 +69,8 @@ function TextSlot({
   onPress?: () => void;
 }) {
   const value = content.text[field]?.trim();
+  const { showEmpty } = useContext(DeskVisibility);
+  if (!showEmpty && !value && variant !== 'masthead') return null;
   return (
     <Pressable
       testID={`desk-text-${field}`}
@@ -83,6 +114,7 @@ function PhotoSlot({
   const path = content.photos[field];
   const [uri, setUri] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const { showEmpty } = useContext(DeskVisibility);
 
   useEffect(() => {
     let live = true;
@@ -99,6 +131,7 @@ function PhotoSlot({
     return () => { live = false; };
   }, [path]);
 
+  if (!path && !showEmpty) return null;
   return (
     <Pressable
       testID={`desk-photo-${field}`}
@@ -114,7 +147,7 @@ function PhotoSlot({
       ]}
     >
       {uri ? (
-        <Image source={{ uri }} resizeMode="cover" style={StyleSheet.absoluteFill} />
+        <DeskPhotoImage uri={uri} adjustment={content.photoAdjustments?.[field]} />
       ) : (
         <View style={[s.photoPlaceholder, thumbnail && s.thumbnailPlaceholder]}>
           {loading
@@ -122,12 +155,14 @@ function PhotoSlot({
             : <Text maxFontSizeMultiplier={1.3} style={[s.photoText, { fontSize: 12 * scale }]}>{thumbnail ? '+' : editable ? 'TAP TO ADD PHOTO' : label}</Text>}
         </View>
       )}
-      {editable && uri ? <Text style={[s.photoEditTag, { fontSize: 8 * scale }]}>CHANGE PHOTO</Text> : null}
+      {editable && uri ? <Text style={[s.photoEditTag, { fontSize: 8 * scale }]}>ADJUST PHOTO</Text> : null}
     </Pressable>
   );
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  const { content, showEmpty } = useContext(DeskVisibility);
+  if (!showEmpty && !hasContent(children, content)) return null;
   return (
     <View style={s.section}>
       <View style={s.sectionHeading}>
@@ -140,16 +175,21 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function PaperPage({ children }: { children: React.ReactNode }) {
+function PaperPage({ children, keep = false }: { children: React.ReactNode; keep?: boolean }) {
+  const { content, showEmpty } = useContext(DeskVisibility);
+  if (!keep && !showEmpty && !hasContent(children, content)) return null;
   return <View style={s.page}>{children}</View>;
 }
 
 // Only these wrappers participate in horizontal flex sizing. Sections and text
 // inside them must keep their intrinsic height in Android's Yoga layout.
 function Columns({ children, three = false }: { children: React.ReactNode; three?: boolean }) {
+  const { content, showEmpty } = useContext(DeskVisibility);
+  const visible = React.Children.toArray(children).filter(child => showEmpty || hasContent(child, content));
+  if (!visible.length) return null;
   return (
     <View style={s.columns}>
-      {React.Children.map(children, child => child == null ? null : (
+      {React.Children.map(visible, child => child == null ? null : (
         <View style={three ? s.thirdColumn : s.halfColumn}>{child}</View>
       ))}
     </View>
@@ -173,9 +213,11 @@ function PhotoTextCard({
   onPickPhoto?: (field: DeskPhotoKey) => void;
   horizontal?: boolean;
 }) {
+  const { showEmpty } = useContext(DeskVisibility);
+  if (!showEmpty && !content.photos[photo] && !content.text[title]?.trim() && !content.text[copy]?.trim()) return null;
   return (
     <View style={horizontal ? s.archiveRow : s.archiveCard}>
-      <View style={horizontal ? s.archiveThumb : undefined}>
+      {showEmpty || content.photos[photo] ? <View style={horizontal ? s.archiveThumb : undefined}>
         <PhotoSlot
           field={photo}
           content={content}
@@ -185,7 +227,7 @@ function PhotoTextCard({
           editable={editable}
           onPress={() => onPickPhoto?.(photo)}
         />
-      </View>
+      </View> : null}
       <View style={horizontal ? s.archiveRowBody : undefined}>
         <TextSlot field={title} content={content} placeholder="A title goes here" variant="small" scale={scale} editable={editable} onPress={() => onEditText?.(title)} />
         <TextSlot field={copy} content={content} placeholder="A short story note goes here" variant="small" scale={scale} editable={editable} onPress={() => onEditText?.(copy)} />
@@ -195,7 +237,7 @@ function PhotoTextCard({
 }
 
 export default function JestersDeskDocument({
-  width, content, editable, compact, onEditText, onPickPhoto,
+  width, content, editable, compact, showPlaceholders, onEditText, onPickPhoto,
 }: JestersDeskDocumentProps) {
   const scale = width < 230 ? 0.52 : Math.max(0.86, Math.min(1.14, width / 390));
   const slot = (field: DeskTextKey, placeholder: string, variant: TextStyle = 'body') => (
@@ -225,33 +267,34 @@ export default function JestersDeskDocument({
   );
 
   return (
+    <DeskVisibility.Provider value={{ content, showEmpty: !!editable || !!showPlaceholders }}>
     <View style={[s.document, { width, padding: 10 * scale }]}>
-      <PaperPage>
-        <View style={s.metaRow}>
+      <PaperPage keep>
+        <ContentBlock style={s.metaRow}>
           <View style={s.metaCell}>{slot('volume', 'VOL. I. NO. 1', 'small')}</View>
           <View style={s.metaCell}>{slot('edition', 'MORNING EDITION', 'small')}</View>
           <View style={s.metaCell}>{slot('date', 'DATE: ENTER DATE HERE', 'small')}</View>
           <View style={s.metaCell}>{slot('edition_number', '7TH EDITION', 'small')}</View>
-        </View>
+        </ContentBlock>
         {slot('publication_title', 'THE JESTER’S DESK', 'masthead')}
         {slot('tagline', 'A DIGITAL NEWSPAPER FOR UPDATES, STORIES, AND MORE', 'small')}
         <StaticLine>HOME　 |　 NEWS　 |　 FEATURES　 |　 SERIALS　 |　 ARCHIVES　 |　 ABOUT</StaticLine>
 
-        <View style={s.leadGrid}>
-          <View style={[s.leadStory, compact && s.compactLeadStory]}>
+        <ContentBlock style={s.leadGrid}>
+          <ContentBlock style={[s.leadStory, compact && s.compactLeadStory]}>
             {slot('main_headline', 'MAIN HEADLINE GOES HERE', 'headline')}
             {slot('main_subtitle', 'A SUBHEADLINE OR TAGLINE FOR THE LEAD STORY GOES HERE', 'deck')}
-            <View style={s.byline}>
+            <ContentBlock style={s.byline}>
               {slot('byline', 'BY: AUTHOR NAME', 'small')}
               {slot('main_date', 'DATE: ENTER DATE HERE', 'small')}
-            </View>
+            </ContentBlock>
             {photo('main_photo', 'PHOTO HERE', 2.15)}
             {slot('story_intro', 'A short introduction or lead paragraph for the main story goes here.', 'body')}
             {slot('story_body', 'Add the rest of the story here. Tap this area to write the full story.', 'body')}
             <Text style={s.readLink}>READ THE FULL STORY　→</Text>
-          </View>
+          </ContentBlock>
           {!compact ? (
-            <View style={s.sideColumn}>
+            <ContentBlock style={s.sideColumn}>
               <Section title="Quick News">
                 {slot('quick_news_1', 'Quick headline or update one')}
                 {slot('quick_news_2', 'Quick headline or update two')}
@@ -263,9 +306,9 @@ export default function JestersDeskDocument({
                 {slot('inside_edition_3', 'Topic or section three')}
                 {slot('inside_edition_4', 'Topic or section four')}
               </Section>
-            </View>
+            </ContentBlock>
           ) : null}
-        </View>
+        </ContentBlock>
 
         {!compact ? (
           <>
@@ -468,6 +511,7 @@ export default function JestersDeskDocument({
         </>
       ) : null}
     </View>
+    </DeskVisibility.Provider>
   );
 }
 

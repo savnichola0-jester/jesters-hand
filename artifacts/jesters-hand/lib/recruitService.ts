@@ -12,6 +12,7 @@ import { db, auth } from './firebase';
 import { fetchProtectedDataUri } from './vaultService';
 import { broadcastToActiveMembers } from './notificationService';
 import { deleteMediaObject, replitMediaPath, resolveMediaUrl, uploadMedia } from './mediaService';
+import { normalizeDeskPhotoAdjustment } from './deskPhotoLayout';
 
 export type RecruitSection = 'recruit' | 'verdict';
 export type RecruitStatus = 'draft' | 'published';
@@ -112,6 +113,7 @@ export type DeskPhotoKey = typeof DESK_PHOTO_KEYS[number];
 export interface JestersDeskContent {
   text: Partial<Record<DeskTextKey, string>>;
   photos: Partial<Record<DeskPhotoKey, string>>;
+  photoAdjustments?: Partial<Record<DeskPhotoKey, import('./deskPhotoLayout').DeskPhotoAdjustment>>;
 }
 
 export type RecruitPostDesign =
@@ -203,6 +205,9 @@ function parseJestersDeskContent(raw: unknown): JestersDeskContent {
     ? source.photos as Record<string, unknown> : {};
   const text: JestersDeskContent['text'] = {};
   const photos: JestersDeskContent['photos'] = {};
+  const photoAdjustments: NonNullable<JestersDeskContent['photoAdjustments']> = {};
+  const adjustmentSource = source.photoAdjustments && typeof source.photoAdjustments === 'object'
+    ? source.photoAdjustments as Record<string, unknown> : {};
 
   for (const key of DESK_TEXT_KEYS) {
     const value = textSource[key];
@@ -215,9 +220,15 @@ function parseJestersDeskContent(raw: unknown): JestersDeskContent {
     const safePointer = value.startsWith('jhmedia://')
       && !!mediaPath
       && /^users\/[\w-]+\/admin-[\w-]+-[\w-]+\.jpg$/.test(mediaPath);
-    if (safePointer) photos[key] = value;
+    if (safePointer) {
+      photos[key] = value;
+      const rawAdjustment = adjustmentSource[key];
+      if (rawAdjustment && typeof rawAdjustment === 'object') {
+        photoAdjustments[key] = normalizeDeskPhotoAdjustment(rawAdjustment);
+      }
+    }
   }
-  return { text, photos };
+  return { text, photos, photoAdjustments };
 }
 
 /** Existing posts are stored as DesignElement arrays. New Desk posts use a

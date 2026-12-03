@@ -232,7 +232,7 @@ export default function RecruitScreen() {
   const TemplateCard = () => (
     <TouchableOpacity activeOpacity={0.85} style={st.card} onPress={startNew}>
       <View style={[st.cardCanvas, st.deskCardCanvas]} pointerEvents="none">
-        <JestersDeskDocument compact width={CARD_W - 14} content={emptyJestersDeskContent()} />
+        <JestersDeskDocument compact showPlaceholders width={CARD_W - 14} content={emptyJestersDeskContent()} />
       </View>
       <Text style={st.cardTitle} numberOfLines={1}>
         {section === 'recruit' ? 'The Jester’s Desk · Tap to edit' : 'The Jester’s Verdict · Tap to edit'}
