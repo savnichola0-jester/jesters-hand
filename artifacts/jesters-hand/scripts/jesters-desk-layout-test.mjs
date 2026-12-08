@@ -148,37 +148,74 @@ let cases = 0;
 const render = (content, editable = false) => expand(jsx(module.exports.default, { width: 390, content, editable }));
 const textOf = nodes => nodes.map(node => typeof node === 'object'
   ? textOf(node.children) : String(node)).join(' ');
+const testIdsOf = nodes => nodes.flatMap(node => typeof node === 'object'
+  ? [...(node.props?.testID ? [node.props.testID] : []), ...testIdsOf(node.children)] : []);
 const emptyView = textOf(render({ text: {}, photos: {} }));
 assert.ok(!emptyView.includes('QUICK NEWS') && !emptyView.includes('Quick News'));
-assert.ok(!emptyView.includes('PHOTO HERE') && !emptyView.includes('MAIN HEADLINE GOES HERE'));
+assert.ok(!emptyView.includes('PHOTO HERE') && !emptyView.includes('FEATURED PHOTO') && !emptyView.includes('MAIN HEADLINE GOES HERE'));
 assert.ok(!emptyView.includes('Special Feature') && !emptyView.includes('Archive Spotlight'));
+const emptyViewIds = testIdsOf(render({ text: {}, photos: {} }));
+assert.ok(!emptyViewIds.includes('desk-photo-front_featured_photo'));
+assert.ok(!emptyViewIds.includes('desk-photo-continuation_featured_photo'));
+assert.ok(!emptyViewIds.includes('desk-photo-editor_note_photo'));
 const emptyEdit = textOf(render({ text: {}, photos: {} }, true));
 assert.ok(emptyEdit.includes('Quick News') && emptyEdit.includes('MAIN HEADLINE GOES HERE'));
-assert.ok(emptyEdit.includes('TAP TO ADD PHOTO') && emptyEdit.includes('People I Trust'));
+assert.ok(emptyEdit.includes('TAP TO ADD PHOTO') && emptyEdit.includes('TAP TO ADD FEATURED PHOTO') && emptyEdit.includes('People I Trust'));
+const emptyEditIds = testIdsOf(render({ text: {}, photos: {} }, true));
+for (const key of [
+  'front_featured_photo', 'continuation_featured_photo', 'side_column_photo',
+  'short_notes_photo', 'editor_note_photo', 'behind_story_photo',
+  'reader_notes_photo', 'from_desk_caption_photo', 'reader_favorites_photo',
+]) {
+  assert.ok(emptyEditIds.includes(`desk-photo-${key}`), `Missing editable photo slot ${key}`);
+}
 const partialView = textOf(render({ text: { main_headline: 'My real headline', quick_news_2: 'One real update' }, photos: {} }));
 assert.ok(partialView.includes('My real headline') && partialView.includes('One real update') && partialView.includes('Quick News'));
 assert.ok(!partialView.includes('Quick headline or update one') && !partialView.includes('Announcements') && !partialView.includes('PHOTO HERE'));
 const photoOnly = textOf(render({ text: {}, photos: { trusted_people_photo: 'jhmedia://test/photo.jpg' } }));
 assert.ok(photoOnly.includes('People I Trust'));
 assert.ok(!photoOnly.includes('Submit a Whisper'));
-console.log('PASS: blank sections/fields/photos hidden in view mode; retained in edit mode; partially filled and photo-only sections preserved.');
+const featuredAndCompanionIds = testIdsOf(render({
+  text: { front_featured_caption: 'Front caption', details_title: 'Details' },
+  photos: {
+    front_featured_photo: 'jhmedia://users/owner/admin-front.jpg',
+    behind_story_photo: 'jhmedia://users/owner/admin-behind.jpg',
+  },
+}));
+assert.ok(featuredAndCompanionIds.includes('desk-photo-front_featured_photo'));
+assert.ok(featuredAndCompanionIds.includes('desk-text-front_featured_caption'));
+assert.ok(featuredAndCompanionIds.includes('desk-photo-behind_story_photo'));
+assert.ok(!featuredAndCompanionIds.includes('desk-photo-continuation_featured_photo'));
+assert.ok(!featuredAndCompanionIds.includes('desk-photo-editor_note_photo'));
+console.log('PASS: blank sections/fields/featured/companion photos hidden in view mode; retained in edit mode; populated slots preserved.');
+const allPopulatedPhotos = Object.fromEntries([
+  'front_featured_photo', 'continuation_featured_photo', 'main_photo', 'side_column_photo',
+  'short_notes_photo', 'feature_photo', 'editor_note_photo', 'serial_photo', 'closer_photo',
+  'special_photo', 'behind_story_photo', 'reader_notes_photo', 'from_desk_photo',
+  'from_desk_caption_photo', 'upcoming_photo_1', 'upcoming_photo_2',
+  'archive_spotlight_photo_1', 'archive_spotlight_photo_2', 'archive_spotlight_photo_3',
+  'reader_favorites_photo', 'archive_photo_1', 'archive_photo_2', 'archive_photo_3',
+  'whisper_photo', 'trusted_people_photo',
+].map(key => [key, `jhmedia://users/owner/admin-${key}.jpg`]));
 for (const width of [320, 360, 390, 430, 724]) {
   for (const fontScale of [1, 1.3, 2]) {
     for (const longCopy of [false, true]) {
-      for (const editable of [false, true]) {
-      const text = new Proxy({}, { get: (_, field) => longCopy
-        ? `${String(field)} — A longer newspaper paragraph with several sentences that should make this field grow without covering the next story. `.repeat(3)
-        : undefined });
-      const elements = expand(jsx(module.exports.default, {
-        width, content: { text, photos: {} }, editable,
-      }));
-      const tree = build(elements[0], fontScale);
-      tree.node.calculateLayout(width, undefined, Yoga.DIRECTION_LTR);
-      const errors = [];
-      audit(tree, fontScale, errors);
-      tree.node.freeRecursive();
-      assert.equal(errors.length, 0, `width=${width}, fontScale=${fontScale}, longCopy=${longCopy}\n${errors.slice(0, 12).join('\n')}`);
-      cases++;
+      for (const withPhotos of [false, true]) {
+        for (const editable of [false, true]) {
+          const text = new Proxy({}, { get: (_, field) => longCopy
+            ? `${String(field)} — A longer newspaper paragraph with several sentences that should make this field grow without covering the next story. `.repeat(3)
+            : undefined });
+          const elements = expand(jsx(module.exports.default, {
+            width, content: { text, photos: withPhotos ? allPopulatedPhotos : {} }, editable,
+          }));
+          const tree = build(elements[0], fontScale);
+          tree.node.calculateLayout(width, undefined, Yoga.DIRECTION_LTR);
+          const errors = [];
+          audit(tree, fontScale, errors);
+          tree.node.freeRecursive();
+          assert.equal(errors.length, 0, `width=${width}, fontScale=${fontScale}, longCopy=${longCopy}, withPhotos=${withPhotos}, editable=${editable}\n${errors.slice(0, 12).join('\n')}`);
+          cases++;
+        }
       }
     }
   }

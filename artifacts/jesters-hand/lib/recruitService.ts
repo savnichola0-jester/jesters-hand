@@ -68,6 +68,7 @@ export type DesignElement = TextElement | PhotoElement;
 
 export const DESK_TEXT_KEYS = [
   'publication_title', 'volume', 'edition', 'date', 'edition_number', 'tagline',
+  'front_featured_caption',
   'main_headline', 'main_subtitle', 'byline', 'main_date', 'story_intro', 'story_body',
   'quick_news_1', 'quick_news_2', 'quick_news_3',
   'inside_edition_1', 'inside_edition_2', 'inside_edition_3', 'inside_edition_4',
@@ -75,6 +76,7 @@ export const DESK_TEXT_KEYS = [
   'short_note_1', 'short_note_2', 'short_note_3',
   'feature_title', 'feature_summary', 'editor_note',
   'serial_title', 'serial_summary', 'closer_title', 'closer_summary',
+  'continuation_featured_caption',
   'special_title', 'special_subtitle', 'special_summary',
   'details_title', 'details_body', 'detail_point_1', 'detail_point_2', 'detail_point_3',
   'behind_title', 'behind_body',
@@ -101,9 +103,14 @@ export const DESK_TEXT_KEYS = [
 ] as const;
 
 export const DESK_PHOTO_KEYS = [
-  'main_photo', 'feature_photo', 'serial_photo', 'closer_photo', 'special_photo', 'from_desk_photo',
+  'front_featured_photo', 'continuation_featured_photo',
+  'main_photo', 'side_column_photo', 'short_notes_photo',
+  'feature_photo', 'editor_note_photo', 'serial_photo', 'closer_photo',
+  'special_photo', 'behind_story_photo', 'reader_notes_photo',
+  'from_desk_photo', 'from_desk_caption_photo',
   'upcoming_photo_1', 'upcoming_photo_2',
   'archive_spotlight_photo_1', 'archive_spotlight_photo_2', 'archive_spotlight_photo_3',
+  'reader_favorites_photo',
   'archive_photo_1', 'archive_photo_2', 'archive_photo_3', 'whisper_photo', 'trusted_people_photo',
 ] as const;
 
