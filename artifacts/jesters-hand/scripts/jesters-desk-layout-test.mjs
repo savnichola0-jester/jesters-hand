@@ -92,7 +92,7 @@ function build(element, fontScale) {
     const value = values[style[key]];
     if (value !== undefined) node[`set${key === 'position' ? 'PositionType' : key[0].toUpperCase() + key.slice(1)}`](value);
   }
-  for (const key of ['width', 'height', 'minWidth', 'maxWidth', 'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'aspectRatio']) {
+  for (const key of ['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'aspectRatio']) {
     if (style[key] !== undefined) node[`set${key[0].toUpperCase() + key.slice(1)}`](style[key]);
   }
   for (const [name, method] of [['padding', 'setPadding'], ['margin', 'setMargin'], ['border', 'setBorder']]) {
@@ -160,15 +160,35 @@ assert.ok(!emptyViewIds.includes('desk-photo-continuation_featured_photo'));
 assert.ok(!emptyViewIds.includes('desk-photo-editor_note_photo'));
 const emptyEdit = textOf(render({ text: {}, photos: {} }, true));
 assert.ok(emptyEdit.includes('Quick News') && emptyEdit.includes('MAIN HEADLINE GOES HERE'));
-assert.ok(emptyEdit.includes('TAP TO ADD PHOTO') && emptyEdit.includes('TAP TO ADD FEATURED PHOTO') && emptyEdit.includes('People I Trust'));
-const emptyEditIds = testIdsOf(render({ text: {}, photos: {} }, true));
-for (const key of [
-  'front_featured_photo', 'continuation_featured_photo', 'side_column_photo',
-  'short_notes_photo', 'editor_note_photo', 'behind_story_photo',
-  'reader_notes_photo', 'from_desk_caption_photo', 'reader_favorites_photo',
-]) {
-  assert.ok(emptyEditIds.includes(`desk-photo-${key}`), `Missing editable photo slot ${key}`);
+assert.ok(emptyEdit.includes('TAP TO ADD PHOTO') && emptyEdit.includes('Featured Photo') && emptyEdit.includes('Companion Photo') && emptyEdit.includes('People I Trust'));
+const emptyEditTree = build(render({ text: {}, photos: {} }, true)[0], 1);
+emptyEditTree.node.calculateLayout(390, undefined, Yoga.DIRECTION_LTR);
+const byTestId = (tree, map = new Map()) => {
+  if (tree.element.props?.testID) map.set(tree.element.props.testID, tree);
+  for (const child of tree.children) byTestId(child, map);
+  return map;
+};
+const editNodes = byTestId(emptyEditTree);
+for (const key of ['front_featured_photo', 'continuation_featured_photo']) {
+  const node = editNodes.get(`desk-photo-${key}`);
+  assert.ok(node, `Missing editable featured photo slot ${key}`);
+  const box = node.node.getComputedLayout();
+  assert.ok(box.width >= 200 && box.height >= 150, `Empty featured photo ${key} collapsed to ${box.width}x${box.height}`);
+  assert.equal(node.element.style.borderStyle, 'dashed', `Featured photo ${key} must have dashed border`);
+  assert.ok(node.element.style.borderWidth >= 2, `Featured photo ${key} must have thicker border`);
 }
+for (const key of [
+  'side_column_photo', 'short_notes_photo', 'editor_note_photo',
+  'behind_story_photo', 'reader_notes_photo', 'from_desk_caption_photo', 'reader_favorites_photo',
+]) {
+  const node = editNodes.get(`desk-photo-${key}`);
+  assert.ok(node, `Missing editable companion photo slot ${key}`);
+  const box = node.node.getComputedLayout();
+  assert.ok(box.width >= 100 && box.height >= 95, `Empty companion photo ${key} collapsed to ${box.width}x${box.height}`);
+  assert.equal(node.element.style.borderStyle, 'dashed', `Companion photo ${key} must have dashed border`);
+  assert.ok(node.element.style.borderWidth >= 2, `Companion photo ${key} must have thicker border`);
+}
+emptyEditTree.node.freeRecursive();
 const partialView = textOf(render({ text: { main_headline: 'My real headline', quick_news_2: 'One real update' }, photos: {} }));
 assert.ok(partialView.includes('My real headline') && partialView.includes('One real update') && partialView.includes('Quick News'));
 assert.ok(!partialView.includes('Quick headline or update one') && !partialView.includes('Announcements') && !partialView.includes('PHOTO HERE'));

@@ -11,6 +11,7 @@ const PAPER = '#E9D7B5';
 const PAPER_LIGHT = '#F3E6CC';
 const INK = '#211A13';
 const RULE = '#644A2E';
+const BRONZE = '#8B6234';
 const MUTED = '#79684F';
 const RED = '#762B22';
 
@@ -99,7 +100,7 @@ function TextSlot({
 
 function PhotoSlot({
   field, content, label = 'PHOTO HERE', editLabel = 'TAP TO ADD PHOTO', aspectRatio = 1.55, scale, editable, onPress,
-  containerStyle, thumbnail = false,
+  containerStyle, thumbnail = false, prominence,
 }: {
   field: DeskPhotoKey;
   content: JestersDeskContent;
@@ -111,6 +112,7 @@ function PhotoSlot({
   onPress?: () => void;
   containerStyle?: StyleProp<ViewStyle>;
   thumbnail?: boolean;
+  prominence?: 'featured' | 'companion';
 }) {
   const path = content.photos[field];
   const [uri, setUri] = useState<string | null>(null);
@@ -133,6 +135,7 @@ function PhotoSlot({
   }, [path]);
 
   if (!path && !showEmpty) return null;
+  const emptyProminent = !!editable && !uri && !!prominence;
   return (
     <Pressable
       testID={`desk-photo-${field}`}
@@ -142,18 +145,51 @@ function PhotoSlot({
       disabled={!editable}
       style={[
         s.photoSlot,
-        { aspectRatio: aspectRatio, borderWidth: Math.max(1, scale) },
+        { borderWidth: Math.max(1, scale) },
+        !emptyProminent && { aspectRatio: aspectRatio },
         containerStyle,
-        editable && s.editableSlot,
+        editable && !emptyProminent && s.editableSlot,
+        emptyProminent && [
+          s.prominentEmptyPhotoSlot,
+          {
+            borderWidth: Math.max(2, Math.round((prominence === 'featured' ? 2.5 : 2) * scale)),
+            minHeight: Math.round((prominence === 'featured' ? 185 : 115) * scale),
+          },
+        ],
       ]}
     >
       {uri ? (
         <DeskPhotoImage uri={uri} adjustment={content.photoAdjustments?.[field]} />
       ) : (
-        <View style={[s.photoPlaceholder, thumbnail && s.thumbnailPlaceholder]}>
-          {loading
-            ? <ActivityIndicator color={RULE} />
-            : <Text maxFontSizeMultiplier={1.3} style={[s.photoText, { fontSize: 12 * scale }]}>{thumbnail ? '+' : editable ? editLabel : label}</Text>}
+        <View style={[s.photoPlaceholder, thumbnail && s.thumbnailPlaceholder, emptyProminent && s.prominentPlaceholder]}>
+          {loading ? (
+            <ActivityIndicator color={RULE} />
+          ) : emptyProminent ? (
+            <>
+              <Text
+                maxFontSizeMultiplier={1.3}
+                style={[
+                  s.prominentPhotoTitle,
+                  { fontSize: (prominence === 'featured' ? 16 : 13) * scale },
+                ]}
+              >
+                {prominence === 'featured' ? 'Featured Photo' : 'Companion Photo'}
+              </Text>
+              <Text
+                maxFontSizeMultiplier={1.3}
+                style={[
+                  s.prominentPhotoHint,
+                  { fontSize: (prominence === 'featured' ? 12 : 11) * scale },
+                ]}
+              >
+                {prominence === 'featured' ? 'Tap to add featured photo' : 'Tap to add photo'}
+              </Text>
+            </>
+          ) : (
+            <Text maxFontSizeMultiplier={1.3} style={[s.photoText, { fontSize: 12 * scale }]}>
+              {thumbnail ? '+' : editable ? editLabel : label}
+            </Text>
+          )}
         </View>
       )}
       {editable && uri ? <Text style={[s.photoEditTag, { fontSize: 8 * scale }]}>ADJUST PHOTO</Text> : null}
@@ -253,7 +289,10 @@ export default function JestersDeskDocument({
       onPress={() => onEditText?.(field)}
     />
   );
-  const photo = (field: DeskPhotoKey, label?: string, aspectRatio = 1.55, inline = false, editLabel?: string) => (
+  const photo = (
+    field: DeskPhotoKey, label?: string, aspectRatio = 1.55, inline = false,
+    editLabel?: string, prominence?: 'featured' | 'companion',
+  ) => (
     <PhotoSlot
       key={field}
       field={field}
@@ -265,6 +304,7 @@ export default function JestersDeskDocument({
       editable={editable}
       onPress={() => onPickPhoto?.(field)}
       containerStyle={inline ? s.inlinePhoto : undefined}
+      prominence={prominence}
     />
   );
 
@@ -284,7 +324,7 @@ export default function JestersDeskDocument({
 
         {!compact || content.photos.front_featured_photo || content.text.front_featured_caption?.trim() ? (
           <ContentBlock style={s.featuredPhotoBox}>
-            {photo('front_featured_photo', 'FEATURED PHOTO', 1.6, false, 'TAP TO ADD FEATURED PHOTO')}
+            {photo('front_featured_photo', 'FEATURED PHOTO', 1.6, false, 'TAP TO ADD FEATURED PHOTO', 'featured')}
             {slot('front_featured_caption', 'Add an optional front-page featured photo caption here.', 'small')}
           </ContentBlock>
         ) : null}
@@ -316,7 +356,7 @@ export default function JestersDeskDocument({
                 {slot('inside_edition_4', 'Topic or section four')}
               </Section>
               <ContentBlock style={s.section}>
-                {photo('side_column_photo', 'PHOTO HERE', 1.35)}
+                {photo('side_column_photo', 'PHOTO HERE', 1.35, false, undefined, 'companion')}
               </ContentBlock>
             </ContentBlock>
           ) : null}
@@ -335,7 +375,7 @@ export default function JestersDeskDocument({
                 {slot('short_note_1', 'A brief note or highlight')}
                 {slot('short_note_2', 'Another short note')}
                 {slot('short_note_3', 'One more quick item')}
-                {photo('short_notes_photo', 'PHOTO HERE', 1.4)}
+                {photo('short_notes_photo', 'PHOTO HERE', 1.4, false, undefined, 'companion')}
               </Section>
             </Columns>
             <Columns>
@@ -347,7 +387,7 @@ export default function JestersDeskDocument({
               <Section title="Editor’s Note">
                 {slot('editor_note', 'A short message from the editor goes here.', 'body')}
                 <Text style={s.signature}>— The Editor</Text>
-                {photo('editor_note_photo', 'PHOTO HERE', 1.4)}
+                {photo('editor_note_photo', 'PHOTO HERE', 1.4, false, undefined, 'companion')}
               </Section>
             </Columns>
             <Columns>
@@ -372,7 +412,7 @@ export default function JestersDeskDocument({
           <PaperPage>
             <Text style={s.continueText}>THE JESTER’S DESK CONTINUES</Text>
             <ContentBlock style={s.featuredPhotoBox}>
-              {photo('continuation_featured_photo', 'FEATURED PHOTO', 1.6, false, 'TAP TO ADD FEATURED PHOTO')}
+              {photo('continuation_featured_photo', 'FEATURED PHOTO', 1.6, false, 'TAP TO ADD FEATURED PHOTO', 'featured')}
               {slot('continuation_featured_caption', 'Add an optional featured photo caption here.', 'small')}
             </ContentBlock>
             <Section title="Special Feature">
@@ -397,7 +437,7 @@ export default function JestersDeskDocument({
               <Section title="Behind the Story">
                 {slot('behind_title', 'The context, the process, and the bigger picture', 'deck')}
                 {slot('behind_body', 'A short look at how the story came together.', 'body')}
-                {photo('behind_story_photo', 'PHOTO HERE', 1.4)}
+                {photo('behind_story_photo', 'PHOTO HERE', 1.4, false, undefined, 'companion')}
               </Section>
             </Columns>
             <Columns>
@@ -411,7 +451,7 @@ export default function JestersDeskDocument({
                 {slot('reader_note_1', 'A short reader comment or question')}
                 {slot('reader_note_2', 'Another reader thought')}
                 {slot('reader_note_3', 'A third comment or takeaway')}
-                {photo('reader_notes_photo', 'PHOTO HERE', 1.4)}
+                {photo('reader_notes_photo', 'PHOTO HERE', 1.4, false, undefined, 'companion')}
               </Section>
             </Columns>
             <Columns>
@@ -421,7 +461,7 @@ export default function JestersDeskDocument({
               <View style={s.section}>
                 {photo('from_desk_photo', 'PHOTO HERE', 1.2)}
                 {slot('photo_caption', 'A related photo caption or context', 'small')}
-                {photo('from_desk_caption_photo', 'PHOTO HERE', 1.4)}
+                {photo('from_desk_caption_photo', 'PHOTO HERE', 1.4, false, undefined, 'companion')}
               </View>
             </Columns>
             <Columns>
@@ -468,7 +508,7 @@ export default function JestersDeskDocument({
                 {slot('favorite_2', 'Another top read')}
                 {slot('favorite_3', 'A classic from the desk')}
                 <Text style={s.readLink}>SEE ALL READER FAVORITES　→</Text>
-                {photo('reader_favorites_photo', 'PHOTO HERE', 1.4)}
+                {photo('reader_favorites_photo', 'PHOTO HERE', 1.4, false, undefined, 'companion')}
               </Section>
               <Section title="From the Archive">
                 {slot('from_archive_title', 'Older stories, fresh interest', 'deck')}
@@ -566,9 +606,17 @@ const s = StyleSheet.create({
     width: '100%', flexShrink: 0, overflow: 'hidden', borderColor: RULE,
     backgroundColor: PAPER_LIGHT, alignItems: 'center', justifyContent: 'center', marginVertical: 5,
   },
+  prominentEmptyPhotoSlot: {
+    borderStyle: 'dashed',
+    borderColor: BRONZE,
+    backgroundColor: 'rgba(243,230,204,0.85)',
+  },
   photoPlaceholder: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center', padding: 8 },
+  prominentPlaceholder: { gap: 4, paddingVertical: 14, paddingHorizontal: 10 },
   thumbnailPlaceholder: { padding: 2 },
   photoText: { color: MUTED, fontFamily: 'PlayfairDisplay_700Bold', textAlign: 'center', letterSpacing: 0.6 },
+  prominentPhotoTitle: { color: INK, fontFamily: 'PlayfairDisplay_700Bold', fontWeight: '700', textAlign: 'center', letterSpacing: 0.7 },
+  prominentPhotoHint: { color: RULE, fontFamily: 'EBGaramond_700Bold', textAlign: 'center', letterSpacing: 0.4 },
   photoEditTag: { position: 'absolute', right: 4, bottom: 4, backgroundColor: PAPER_LIGHT, color: RED, paddingHorizontal: 5, paddingVertical: 2, fontFamily: 'Inter_700Bold' },
   leadGrid: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 10, borderTopWidth: 2, borderBottomWidth: 2, borderColor: INK, paddingVertical: 8, marginTop: 7 },
   leadStory: { flexGrow: 1.35, flexShrink: 0, flexBasis: 190, minWidth: 0 },
