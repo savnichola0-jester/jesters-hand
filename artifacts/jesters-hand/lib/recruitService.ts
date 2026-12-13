@@ -17,6 +17,12 @@ import { normalizeDeskPhotoAdjustment } from './deskPhotoLayout';
 export type RecruitSection = 'recruit' | 'verdict';
 export type RecruitStatus = 'draft' | 'published';
 export type RecruitRsvp = 'going' | 'maybe' | 'not_going';
+export interface RecruitRsvpSummary {
+  going: number;
+  maybe: number;
+  notGoing: number;
+  ownChoice: RecruitRsvp | null;
+}
 
 // ── Design elements ───────────────────────────────────────────────────────────
 // Coordinates are in template units: the design space is 1024 × 1536 (the
@@ -374,15 +380,25 @@ export async function deleteRecruitPost(post: RecruitPost): Promise<void> {
   }
 }
 
-export function listenRecruitRsvp(
+export function listenRecruitRsvpSummary(
   postId: string,
   uid: string,
-  cb: (value: RecruitRsvp | null) => void,
+  cb: (summary: RecruitRsvpSummary) => void,
+  onError?: (error: unknown) => void,
 ): () => void {
-  return onSnapshot(doc(db, 'recruitPosts', postId, 'rsvps', uid), snap => {
-    const value = snap.data()?.status;
-    cb(value === 'going' || value === 'maybe' || value === 'not_going' ? value : null);
-  }, () => cb(null));
+  return onSnapshot(collection(db, 'recruitPosts', postId, 'rsvps'), snap => {
+    const summary: RecruitRsvpSummary = { going: 0, maybe: 0, notGoing: 0, ownChoice: null };
+    for (const item of snap.docs) {
+      const status = item.data().status;
+      if (status === 'going') summary.going += 1;
+      else if (status === 'maybe') summary.maybe += 1;
+      else if (status === 'not_going') summary.notGoing += 1;
+      if (item.id === uid && (status === 'going' || status === 'maybe' || status === 'not_going')) {
+        summary.ownChoice = status;
+      }
+    }
+    cb(summary);
+  }, error => onError?.(error));
 }
 
 export async function setRecruitRsvp(postId: string, uid: string, status: RecruitRsvp): Promise<void> {

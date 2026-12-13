@@ -2280,6 +2280,15 @@ await test('published recruit posts accept secure marks, comments, and self-owne
   await assertSucceeds(setDoc(doc(alice(), 'recruitPosts/pub1/rsvps/alice'), {
     uid: 'alice', status: 'going', updatedAt: serverTimestamp(),
   }));
+  await assertSucceeds(setDoc(doc(alice(), 'recruitPosts/pub1/rsvps/alice'), {
+    uid: 'alice', status: 'maybe', updatedAt: serverTimestamp(),
+  }));
+  const aliceRsvps = await getDocs(collection(alice(), 'recruitPosts/pub1/rsvps'));
+  assert.equal(aliceRsvps.size, 1);
+  assert.equal(aliceRsvps.docs[0].data().status, 'maybe', 'a changed RSVP replaces the member’s previous choice');
+  const malloryRsvps = await getDocs(collection(mallory(), 'recruitPosts/pub1/rsvps'));
+  assert.equal(malloryRsvps.size, 1, 'members can read shared RSVP records for live counts');
+  assert.equal(malloryRsvps.docs[0].data().status, 'maybe');
   await assertFails(setDoc(doc(alice(), 'recruitPosts/pub1/rsvps/mallory'), {
     uid: 'mallory', status: 'going', updatedAt: serverTimestamp(),
   }));
@@ -2716,6 +2725,7 @@ const validArchive = (extra = {}) => ({
   restorePath: 'antePosts/place/posts/p1',
   payload: { title: 'T' }, comments: [], reviews: [], marks: [], storagePaths: [],
   createdAtOriginal: null, deletedAt: serverTimestamp(), deletedByUid: 'alice',
+  deletedByJokerId: '01-54',
   ...extra,
 });
 
@@ -2734,6 +2744,9 @@ await test('deleter files an archive copy honestly; forgeries rejected', async (
   await assertSucceeds(setDoc(doc(alice(), 'archives/new1'), validArchive()));
   // Cannot pin the deletion on someone else.
   await assertFails(setDoc(doc(mallory(), 'archives/new2'), validArchive()));
+  // Cannot forge the authenticated deleter's Joker ID.
+  await assertFails(setDoc(doc(alice(), 'archives/new2b'),
+    validArchive({ deletedByJokerId: '00-00' })));
   // Spoofed deletion time rejected.
   await assertFails(setDoc(doc(alice(), 'archives/new3'),
     validArchive({ deletedAt: new Date('2020-01-01') })));
@@ -2771,6 +2784,7 @@ await test('vault archive preserves marks through delete and atomic restore', as
     payload: entry,
     marks: [{ id: markId, fields: mark }],
     deletedByUid: 'admin',
+    deletedByJokerId: '00-00',
   })));
 
   await assertSucceeds(deleteDoc(doc(adb, `${entryPath}/marks/${markId}`)));
@@ -2971,7 +2985,7 @@ await test('contract wording: members read, only admin amends with +1 version bu
 
 await test('signing files an archives record for own uid only, with a real agreement', async () => {
   await seedAgreements();
-  const archiveRow = (ownerUid, deleterDb, extra = {}) => ({
+  const archiveRow = (ownerUid, deleterUid, extra = {}) => ({
     type: 'contract_signed', section: 'The Contract',
     title: `${ownerUid} signed the contract (v1)`, ownerUid, ownerJokerId: '07-54',
     restorePath: `agreements/${ownerUid}`,
@@ -2979,7 +2993,9 @@ await test('signing files an archives record for own uid only, with a real agree
       name: 'Alice A.', version: 1,
       wording: validAgreement(ownerUid).wording,
     }, comments: [], storagePaths: [],
-    createdAtOriginal: null, deletedAt: serverTimestamp(), deletedByUid: deleterDb, ...extra,
+    createdAtOriginal: null, deletedAt: serverTimestamp(), deletedByUid: deleterUid,
+    deletedByJokerId: deleterUid == 'alice' ? '07-54' : '13-13',
+    ...extra,
   });
   // Signing batch: agreement + archive record together succeeds.
   const db1 = alice();

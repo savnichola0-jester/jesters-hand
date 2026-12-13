@@ -22,7 +22,8 @@ import { BUTTON_ACCENT, BUTTON_ACCENT_SOFT } from '@/lib/buttonAccent';
 import {
   RecruitSection, RecruitPost, RecruitPostDesign, emptyJestersDeskContent,
   listenRecruitSection, saveRecruitPost, setRecruitStatus, deleteRecruitPost,
-  newPostId, parseRecruitPostDesign, RecruitRsvp, listenRecruitRsvp, setRecruitRsvp,
+  newPostId, parseRecruitPostDesign, RecruitRsvp, RecruitRsvpSummary,
+  listenRecruitRsvpSummary, setRecruitRsvp,
 } from '@/lib/recruitService';
 import PostCanvas from '@/components/recruit/PostCanvas';
 import JestersDeskDocument from '@/components/recruit/JestersDeskTemplate';
@@ -82,6 +83,125 @@ interface EditingState {
   design: RecruitPostDesign;
 }
 
+const EMPTY_RSVP_SUMMARY: RecruitRsvpSummary = {
+  going: 0, maybe: 0, notGoing: 0, ownChoice: null,
+};
+
+const RSVP_CHOICES: { value: RecruitRsvp; label: string; countKey: keyof Pick<RecruitRsvpSummary, 'going' | 'maybe' | 'notGoing'> }[] = [
+  { value: 'going', label: 'GOING', countKey: 'going' },
+  { value: 'maybe', label: 'MAYBE', countKey: 'maybe' },
+  { value: 'not_going', label: 'NOT GOING', countKey: 'notGoing' },
+];
+
+function RecruitRsvpPanel({ postId, uid, compact = false }: {
+  postId: string;
+  uid: string;
+  compact?: boolean;
+}) {
+  const [summary, setSummary] = useState<RecruitRsvpSummary>(EMPTY_RSVP_SUMMARY);
+  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => listenRecruitRsvpSummary(
+    postId,
+    uid,
+    value => {
+      setSummary(value);
+      setLoaded(true);
+      setError(null);
+    },
+    () => {
+      setLoaded(true);
+      setError('RSVP data could not be loaded.');
+    },
+  ), [postId, uid]);
+
+  const choose = async (value: RecruitRsvp) => {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await setRecruitRsvp(postId, uid, value);
+    } catch {
+      setError('Your RSVP could not be saved. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (compact) {
+    return (
+      <View style={st.rsvpCardSummary}>
+        {loaded && !error ? (
+          <>
+            <View style={st.rsvpCardCounts}>
+              {RSVP_CHOICES.map(choice => (
+                <View key={choice.value} style={st.rsvpCardCountCell}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      st.rsvpCardCountLabel,
+                      summary.ownChoice === choice.value && st.rsvpCardCountOwn,
+                    ]}
+                  >
+                    {choice.label}
+                  </Text>
+                  <Text style={[
+                    st.rsvpCardCountValue,
+                    summary.ownChoice === choice.value && st.rsvpCardCountOwn,
+                  ]}>
+                    {summary[choice.countKey]}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            {summary.ownChoice ? (
+              <Text style={st.rsvpOwnChoice}>
+                YOUR RSVP · {RSVP_CHOICES.find(choice => choice.value === summary.ownChoice)?.label}
+              </Text>
+            ) : null}
+          </>
+        ) : (
+          <Text style={st.rsvpStatusMessage}>
+            {error ?? 'Loading RSVP counts…'}
+          </Text>
+        )}
+      </View>
+    );
+  }
+
+  return (
+    <View style={st.rsvpWrap}>
+      <Text style={st.rsvpTitle}>RSVP</Text>
+      <View style={st.rsvpRow}>
+        {RSVP_CHOICES.map(choice => (
+          <TouchableOpacity
+            key={choice.value}
+            testID={`recruit-rsvp-${postId}-${choice.value}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${choice.label}, ${loaded ? summary[choice.countKey] : 'loading'}`}
+            accessibilityState={{ selected: summary.ownChoice === choice.value, disabled: saving || !loaded || !!error }}
+            style={[st.rsvpButton, summary.ownChoice === choice.value && st.rsvpButtonOn]}
+            onPress={() => void choose(choice.value)}
+            disabled={saving || !loaded || !!error}
+          >
+            <Text style={[st.rsvpText, summary.ownChoice === choice.value && st.rsvpTextOn]}>
+              {choice.label} {loaded && !error ? summary[choice.countKey] : ''}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {summary.ownChoice ? (
+        <Text style={st.rsvpOwnChoice}>
+          YOUR RSVP · {RSVP_CHOICES.find(choice => choice.value === summary.ownChoice)?.label}
+        </Text>
+      ) : null}
+      {error ? <Text style={st.rsvpStatusMessage}>{error}</Text> : null}
+    </View>
+  );
+}
+
 export default function RecruitScreen() {
   const insets    = useSafeAreaInsets();
   const topInset  = Platform.OS === 'web' ? 50 : insets.top;
@@ -96,7 +216,6 @@ export default function RecruitScreen() {
   const [viewing, setViewing] = useState<ViewingState | null>(null);
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [rsvp, setRsvp] = useState<RecruitRsvp | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -111,14 +230,6 @@ export default function RecruitScreen() {
     const t = setTimeout(() => setSuccess(null), 2500);
     return () => clearTimeout(t);
   }, [success]);
-
-  useEffect(() => {
-    if (!user || viewing?.section !== 'recruit' || !viewing.post) {
-      setRsvp(null);
-      return;
-    }
-    return listenRecruitRsvp(viewing.post.id, user.uid, setRsvp);
-  }, [user, viewing?.section, viewing?.post?.id]);
 
   const meta = SECTION_META[section];
   const watermark = `${meta.watermarkPrefix} — ID ${jokerId ?? '??-??'}`;
@@ -212,6 +323,9 @@ export default function RecruitScreen() {
             </Text>
             <Text style={st.socialSummaryText}>{p.commentCount} COMMENTS</Text>
           </View>
+        ) : null}
+        {section === 'recruit' && p.status === 'published' && user ? (
+          <RecruitRsvpPanel postId={p.id} uid={user.uid} compact />
         ) : null}
         {isAdmin ? (
           <View style={st.cardBadgeRow}>
@@ -343,24 +457,7 @@ export default function RecruitScreen() {
           reactions={viewing.post.reactions}
           commentCount={viewing.post.commentCount}
           footer={viewing.section === 'recruit' ? (
-            <View style={st.rsvpWrap}>
-              <Text style={st.rsvpTitle}>RSVP</Text>
-              <View style={st.rsvpRow}>
-                {([
-                  ['going', 'GOING'],
-                  ['maybe', 'MAYBE'],
-                  ['not_going', 'CAN’T GO'],
-                ] as [RecruitRsvp, string][]).map(([value, label]) => (
-                  <TouchableOpacity
-                    key={value}
-                    style={[st.rsvpButton, rsvp === value && st.rsvpButtonOn]}
-                    onPress={() => setRecruitRsvp(viewing.post!.id, user.uid, value)}
-                  >
-                    <Text style={[st.rsvpText, rsvp === value && st.rsvpTextOn]}>{label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
+            <RecruitRsvpPanel postId={viewing.post.id} uid={user.uid} />
           ) : undefined}
         >
           <View style={st.socialCanvas}>
@@ -517,6 +614,28 @@ const st = StyleSheet.create({
   rsvpWrap: { marginTop: 14 },
   rsvpTitle: { color: GOLD, fontFamily: 'Cinzel_700Bold', fontSize: 11, letterSpacing: 1.5, marginBottom: 8 },
   rsvpRow: { flexDirection: 'row', gap: 7 },
+  rsvpCardSummary: {
+    marginTop: 6, paddingTop: 5, borderTopWidth: 1, borderTopColor: 'rgba(212,168,83,0.18)',
+  },
+  rsvpCardCounts: { flexDirection: 'row', justifyContent: 'space-between', gap: 2 },
+  rsvpCardCountCell: { flex: 1, alignItems: 'center' },
+  rsvpCardCountLabel: {
+    color: 'rgba(237,224,196,0.66)', fontFamily: 'Cinzel_600SemiBold',
+    fontSize: 6.5, letterSpacing: 0.1, textAlign: 'center',
+  },
+  rsvpCardCountValue: {
+    color: 'rgba(237,224,196,0.66)', fontFamily: 'Cinzel_700Bold',
+    fontSize: 9, marginTop: 1, textAlign: 'center',
+  },
+  rsvpCardCountOwn: { color: BUTTON_ACCENT },
+  rsvpOwnChoice: {
+    color: BUTTON_ACCENT, fontFamily: 'Cinzel_700Bold', fontSize: 8,
+    letterSpacing: 0.6, marginTop: 5, textAlign: 'center',
+  },
+  rsvpStatusMessage: {
+    color: 'rgba(237,224,196,0.55)', fontFamily: 'Inter_400Regular',
+    fontSize: 8, textAlign: 'center', marginTop: 4,
+  },
   rsvpButton: {
     flex: 1, minHeight: 38, borderRadius: 8, borderWidth: 1,
     borderColor: 'rgba(212,168,83,0.3)', alignItems: 'center', justifyContent: 'center',
