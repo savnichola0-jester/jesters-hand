@@ -19,11 +19,14 @@ import { PDF_PARAGRAPH_HELPER_SOURCE } from '@/lib/pdfParagraphs';
 import { resolveVaultReaderEndState } from '@/lib/vaultReaderState';
 import { buildEpubReaderDocument } from '@/lib/epubReader';
 import { inflateRawBase64Bounded } from '@/lib/epubDeflateFallback';
+import { useAuth } from '@/contexts/AuthContext';
 import {
   isSequentialPageAdvance,
   markVaultReadingPageSaved,
   recordVaultReadingProgress,
 } from '@/lib/vaultReadingProgress';
+import { loadVaultReadingPosition, saveVaultReadingPosition } from '@/lib/vaultReadingPosition';
+import { clampVaultReadingPosition, vaultReadingPositionKey } from '@/lib/vaultReadingPositionLogic';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const CREAM = '#EDE0C4';
@@ -596,6 +599,7 @@ interface VaultViewerProps {
 
 export default function VaultViewer({ entry, watermarkLabel, notice, fallbackContentType, onClose }: VaultViewerProps) {
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const [image, setImage] = useState<ProtectedImageHandle | null>(null);
   const [fetchInfo, setFetchInfo] = useState<{ url: string; token: string } | null>(null);
   const [error, setError] = useState(false);
@@ -611,6 +615,19 @@ export default function VaultViewer({ entry, watermarkLabel, notice, fallbackCon
   const numPagesRef = useRef<number | null>(null);
   const pageRef = useRef<number | null>(null);
   const readerRef = useRef<HtmlReaderHandle>(null);
+  const readingPositionKey = entry?.id && user?.uid
+    ? vaultReadingPositionKey(user.uid, entry.id)
+    : null;
+  const [storedPosition, setStoredPosition] = useState<{
+    key: string | null;
+    page: number | null;
+    ready: boolean;
+  }>({ key: null, page: null, ready: false });
+  const storedPositionReady = storedPosition.key === readingPositionKey && storedPosition.ready;
+  const storedPage = storedPosition.key === readingPositionKey ? storedPosition.page : null;
+  const restoredPositionKeyRef = useRef<string | null>(null);
+  const pendingResumeRef = useRef<{ key: string; page: number } | null>(null);
+  const tocJumpTargetRef = useRef<number | null>(null);
   const readingSessionRef = useRef({
     entryId: null as string | null,
     previousPage: null as number | null,
@@ -621,31 +638,61 @@ export default function VaultViewer({ entry, watermarkLabel, notice, fallbackCon
     savedPage: 0,
     saving: false,
   });
-  const tocJumpTargetRef = useRef<number | null>(null);
+  const applyStoredPosition = useCallback((pageCount: number) => {
+    const key = readingPositionKey;
+    if (!key || !storedPositionReady || restoredPositionKeyRef.current === key) return;
+    const targetPage = clampVaultReadingPosition(storedPage, pageCount);
+    restoredPositionKeyRef.current = key;
+    pendingResumeRef.current = targetPage > 1 ? { key, page: targetPage } : null;
+    if (targetPage > 1) {
+      tocJumpTargetRef.current = targetPage;
+      readerRef.current?.gotoPage(targetPage);
+    }
+  }, [readingPositionKey, storedPage, storedPositionReady]);
   const onPage = useCallback((p: number) => {
     const session = readingSessionRef.current;
     if (!entry?.id || session.entryId !== entry.id) return;
+    const page = Math.floor(p);
+    const pendingResume = pendingResumeRef.current;
+    const waitingForResume = !!pendingResume
+      && pendingResume.key === readingPositionKey
+      && page !== pendingResume.page;
+    if (pendingResume?.key === readingPositionKey && page === pendingResume.page) {
+      pendingResumeRef.current = null;
+    }
     const previous = session.previousPage;
-    const isTocJump = tocJumpTargetRef.current === p;
+    const isTocJump = tocJumpTargetRef.current === page;
     if (isTocJump) tocJumpTargetRef.current = null;
-    if (!isTocJump && isSequentialPageAdvance(previous, p) && session.foregroundSince !== null) {
+    if (!waitingForResume && !isTocJump && isSequentialPageAdvance(previous, page) && session.foregroundSince !== null) {
       if (!session.started) {
         session.elapsedMs = 0;
         session.foregroundSince = Date.now();
       }
       session.started = true;
-      session.maxPage = Math.max(session.maxPage, Math.floor(p));
+      session.maxPage = Math.max(session.maxPage, page);
     }
-    if (Number.isFinite(p) && p > 0) {
-      session.previousPage = Math.floor(p);
-      pageRef.current = Math.floor(p);
-      setLivePage(Math.floor(p));
+    if (Number.isSafeInteger(page) && page > 0) {
+      session.previousPage = page;
+      const previousPage = pageRef.current;
+      pageRef.current = page;
+      setLivePage(page);
+      if (
+        !waitingForResume
+        && page !== previousPage
+        && user?.uid
+        && restoredPositionKeyRef.current === readingPositionKey
+      ) {
+        void saveVaultReadingPosition(user.uid, entry.id, page).catch(error => {
+          console.warn('Could not save the Vault reading position.', error);
+        });
+      }
     }
-  }, [entry?.id]);
+  }, [entry?.id, readingPositionKey, user?.uid]);
   const onPages = useCallback((n: number) => {
     numPagesRef.current = n;
     setNumPages(n);
-  }, []);
+    applyStoredPosition(n);
+  }, [applyStoredPosition]);
   const onInflateRequest = useCallback(
     (request: { id: string; expectedSize: number; data: string }) =>
       inflateRawBase64Bounded(request.data, request.expectedSize),
@@ -700,6 +747,31 @@ export default function VaultViewer({ entry, watermarkLabel, notice, fallbackCon
     numPagesRef.current = null;
     setDiscussionTarget(null);
   }, [entry?.id]);
+
+  useEffect(() => {
+    restoredPositionKeyRef.current = null;
+    pendingResumeRef.current = null;
+    tocJumpTargetRef.current = null;
+    if (!readingPositionKey || !entry?.id || !user?.uid) {
+      setStoredPosition({ key: readingPositionKey, page: null, ready: true });
+      return;
+    }
+    let active = true;
+    setStoredPosition({ key: readingPositionKey, page: null, ready: false });
+    loadVaultReadingPosition(user.uid, entry.id)
+      .then(page => {
+        if (active) setStoredPosition({ key: readingPositionKey, page, ready: true });
+      })
+      .catch(error => {
+        console.warn('Could not load the saved Vault reading position.', error);
+        if (active) setStoredPosition({ key: readingPositionKey, page: null, ready: true });
+      });
+    return () => { active = false; };
+  }, [entry?.id, readingPositionKey, user?.uid]);
+
+  useEffect(() => {
+    if (numPages) applyStoredPosition(numPages);
+  }, [applyStoredPosition, numPages]);
 
   // Page reports are emitted on reader initialization and on TOC navigation,
   // so neither starts a session. Only sequential advancement starts foreground

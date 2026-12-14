@@ -5,6 +5,11 @@ import {
   vaultReadingEntryId,
   vaultReadingPercentage,
 } from './vaultReadingProgressLogic';
+import {
+  clampVaultReadingPosition,
+  parseVaultReadingPosition,
+  vaultReadingPositionKey,
+} from './vaultReadingPositionLogic';
 
 function expectEqual<T>(actual: T, expected: T, label: string): void {
   if (actual !== expected) {
@@ -38,3 +43,24 @@ expectEqual(nextVaultReadingStreak(undefined, 0, '2025-05-01'), 1, 'first day');
 expectEqual(nextVaultReadingStreak('2025-05-01', 4, '2025-05-01'), 4, 'same-day dedupe');
 expectEqual(nextVaultReadingStreak('2025-05-01', 4, '2025-05-02'), 5, 'consecutive day');
 expectEqual(nextVaultReadingStreak('2025-05-01', 4, '2025-05-03'), 1, 'streak reset');
+expectEqual(
+  vaultReadingPositionKey('member/one', 'book:one'),
+  'vault-reading-position:v1:member%2Fone:book%3Aone',
+  'member and book key encoding',
+);
+expectEqual(
+  vaultReadingPositionKey('member-a', 'book-a') === vaultReadingPositionKey('member-b', 'book-a'),
+  false,
+  'positions are member-specific',
+);
+expectEqual(
+  vaultReadingPositionKey('member-a', 'book-a') === vaultReadingPositionKey('member-a', 'book-b'),
+  false,
+  'positions are book-specific',
+);
+expectEqual(parseVaultReadingPosition('14'), 14, 'valid saved page');
+expectEqual(parseVaultReadingPosition('0'), null, 'zero saved page rejected');
+expectEqual(parseVaultReadingPosition('-2'), null, 'negative saved page rejected');
+expectEqual(parseVaultReadingPosition('1.5'), null, 'fractional saved page rejected');
+expectEqual(clampVaultReadingPosition(99, 20), 20, 'saved page clamps to book length');
+expectEqual(clampVaultReadingPosition(null, 20), 1, 'missing saved page starts at page one');
