@@ -781,6 +781,33 @@ export default function UniformScreen() {
                       </TouchableOpacity>
                     )}
 
+                    <View style={st.authorArt}>
+                      <View style={st.authorArtHeader}>
+                        <Feather name="image" size={15} color={GOLD} />
+                        <Text style={st.authorArtTitle}>AUTHOR ART</Text>
+                      </View>
+                      <Text style={st.authorArtIntro}>
+                        Art featuring the author’s Jester persona.
+                      </Text>
+                      {[
+                        { title: 'FIGURINES', labels: ['Figurines'] },
+                        { title: 'STICKERS', labels: ['Stickers'] },
+                        { title: 'POSTERS', labels: ['Jester solo art', 'Jester with Foster'] },
+                      ].map(group => (
+                        <View key={group.title} style={st.authorArtGroup}>
+                          <Text style={st.authorArtGroupTitle}>{group.title}</Text>
+                          {group.labels.map(label => (
+                            <View key={label} style={st.authorArtPlaceholder}>
+                              <Text style={st.authorArtPlaceholderTitle}>{label}</Text>
+                              <Text style={st.authorArtPlaceholderNote}>
+                                No verified listing available. Not for purchase.
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      ))}
+                    </View>
+
                     {products.length === 0 ? (
                       <View style={st.armoryEmpty}>
                         <Text style={st.armoryEmptyText}>
@@ -1546,6 +1573,29 @@ const st = StyleSheet.create({
   featuredSub: {
     color: 'rgba(237,224,196,0.6)', fontFamily: 'Inter_400Regular', fontSize: 10.5,
     lineHeight: 15, textAlign: 'center', marginTop: 5,
+  },
+  authorArt: {
+    borderRadius: 10, borderWidth: 1, borderColor: 'rgba(212,168,83,0.45)',
+    backgroundColor: 'rgba(5,3,0,0.88)', padding: 12, marginBottom: 14,
+  },
+  authorArtHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  authorArtTitle: { color: GOLD, fontFamily: 'Cinzel_700Bold', fontSize: 13, letterSpacing: 2 },
+  authorArtIntro: {
+    color: 'rgba(237,224,196,0.6)', fontFamily: 'Inter_400Regular', fontSize: 10.5,
+    lineHeight: 15, textAlign: 'center', marginTop: 5,
+  },
+  authorArtGroup: {
+    marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: 'rgba(212,168,83,0.18)',
+  },
+  authorArtGroupTitle: { color: CREAM, fontFamily: 'Cinzel_700Bold', fontSize: 10.5, letterSpacing: 1.8 },
+  authorArtPlaceholder: {
+    marginTop: 7, paddingVertical: 9, paddingHorizontal: 10,
+    borderRadius: 7, borderWidth: 1, borderColor: 'rgba(200,165,60,0.14)',
+    backgroundColor: 'rgba(10,8,4,0.7)',
+  },
+  authorArtPlaceholderTitle: { color: CREAM, fontFamily: 'Cinzel_600SemiBold', fontSize: 10.5, letterSpacing: 0.5 },
+  authorArtPlaceholderNote: {
+    color: 'rgba(237,224,196,0.45)', fontFamily: 'Inter_400Regular', fontSize: 9.5, marginTop: 3,
   },
   category: {
     borderRadius: 10, borderWidth: 1, borderColor: 'rgba(200,165,60,0.18)',
