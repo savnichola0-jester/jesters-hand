@@ -17,10 +17,13 @@ import { db, storage, auth } from './firebase';
 
 /** Raw category values stored on products. The Uniform screen maps these to
  *  display names (Uniforms / Issued Gear / …) via CATEGORY_DISPLAY. */
-export type ArmoryCategory = 'Apparel' | 'Accessories' | 'Books' | 'Art Prints' | 'Other';
+export type ArmoryCategory =
+  | 'Apparel' | 'Accessories' | 'Books' | 'Art Prints' | 'Other'
+  | 'Figurines' | 'Stickers' | 'Posters';
 
 export const ARMORY_CATEGORIES: ArmoryCategory[] = [
   'Apparel', 'Accessories', 'Books', 'Art Prints', 'Other',
+  'Figurines', 'Stickers', 'Posters',
 ];
 
 export interface ArmoryProduct {
@@ -45,7 +48,8 @@ export interface ArmoryProduct {
 export interface ArmoryProductInput {
   name: string;
   category: ArmoryCategory;
-  price: string;
+  /** Existing price metadata is preserved; new catalog items need no price. */
+  price?: string;
   description?: string;
   artifact?: boolean;
   order?: number | null;
@@ -85,7 +89,7 @@ function buildFields(input: ArmoryProductInput) {
   return {
     name: input.name.trim(),
     category: input.category,
-    price: input.price.trim(),
+    price: input.price?.trim() ?? '',
     artifact: input.artifact ?? false,
     order: input.order ?? 0,
   };

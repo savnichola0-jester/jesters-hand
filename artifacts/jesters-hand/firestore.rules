@@ -1663,8 +1663,9 @@ service cloud.firestore {
               'photoPath', 'order', 'createdBy', 'createdAt', 'updatedAt',
               'shopifyHandle'])
           && d.name is string && d.name.size() > 0 && d.name.size() <= 200
-          && d.category in ['Apparel', 'Accessories', 'Books', 'Art Prints', 'Other']
-          && d.price is string && d.price.size() > 0 && d.price.size() <= 60
+          && d.category in ['Apparel', 'Accessories', 'Books', 'Art Prints', 'Other',
+                            'Figurines', 'Stickers', 'Posters']
+          && d.price is string && d.price.size() <= 60
           && (!('description' in d) || (d.description is string && d.description.size() <= 2000))
           && d.artifact is bool
           && (!('photoPath' in d)
@@ -1677,6 +1678,7 @@ service cloud.firestore {
       allow read: if activeUser();
       allow create: if activeUser() && isAdmin()
         && validArmoryProduct(request.resource.data)
+        && 'photoPath' in request.resource.data
         && request.resource.data.createdBy == request.auth.uid;
       allow update: if activeUser() && isAdmin()
         && validArmoryProduct(request.resource.data)

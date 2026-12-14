@@ -1,13 +1,11 @@
 // ── Uniform screen ────────────────────────────────────────────────────────────
-// Member-only merchandise store — "The Armory". Not a public shop: every
-// visitor is already a recruited member, so the experience reads like
-// officially issued attire and equipment rather than retail.
+// Member-only "Armory" catalog. Cards are display-only; this screen does not
+// offer store checkout or ask admins to invent product prices.
 //
 // Three views inside the same folder chrome used by Vault / Chamber / Recruit:
 //   • Landing  — title, tagline, Enter the Armory / View Issued Equipment
-//   • Armory   — issued-equipment catalog grouped by category, plus the
-//                "Issued Artifacts" featured collection. Products are stocked
-//                by the admin (Firestore `armoryProducts`, admin-only writes);
+//   • Armory   — image-led numbered collections. Products are stocked by the
+//                admin (Firestore `armoryProducts`, admin-only writes);
 //                photos live in private Storage fetched with the caller's ID
 //                token — never a public/tokenized URL.
 //   • Locker   — Issue Locker: personal record of everything issued
@@ -15,8 +13,8 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, Image, ScrollView,
-  Platform, Modal, ActivityIndicator, Alert, KeyboardAvoidingView, Switch,
+  View, Text, TextInput, TouchableOpacity, StyleSheet, Image, ImageBackground, ScrollView,
+  Platform, Modal, ActivityIndicator, Alert, KeyboardAvoidingView,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,12 +35,6 @@ import {
   listenArmoryProducts, addArmoryProduct, updateArmoryProduct, deleteArmoryProduct,
 } from '@/lib/armoryService';
 import { fetchProtectedImage, ProtectedImageHandle } from '@/lib/vaultService';
-import * as WebBrowser from 'expo-web-browser';
-import {
-  ShopifyProduct, fetchShopifyProducts, createShopifyCheckout,
-  matchShopifyProduct, purchasableVariants, formatVariantPrice, displayPriceMatches,
-} from '@/lib/shopifyService';
-import { CartLine, loadCart, saveCart } from '@/lib/cartStorage';
 import { MARBLE_TEXT_SHADOW } from '@/lib/legibility';
 import { BloodDrip } from '@/components/BloodDrip';
 
@@ -59,23 +51,48 @@ const GOLD  = '#D4A853';
 
 type ArmoryView = 'landing' | 'armory' | 'locker';
 
-// Display names for equipment categories. Products are stored with
-// retail-style category values; map them here instead of changing the data.
+// Catalog labels keep the existing Firestore category values stable while
+// presenting the Armory's six numbered collections.
 export const CATEGORY_DISPLAY: Record<string, string> = {
   Apparel: 'Uniforms',
   Accessories: 'Issued Gear',
   Books: 'Issued Books',
   'Art Prints': 'Archives',
   Other: 'Additional Equipment',
+  Figurines: 'Figurines',
+  Stickers: 'Stickers',
+  Posters: 'Posters',
 };
 
-const CATEGORIES: { key: ArmoryCategory; label: string; icon: string }[] = [
-  // Icon names must exist in the local Feather shim (components/FIcon.tsx).
-  { key: 'Apparel',     label: CATEGORY_DISPLAY.Apparel,       icon: 'user' },
-  { key: 'Accessories', label: CATEGORY_DISPLAY.Accessories,   icon: 'award' },
-  { key: 'Books',       label: CATEGORY_DISPLAY.Books,         icon: 'file-text' },
-  { key: 'Art Prints',  label: CATEGORY_DISPLAY['Art Prints'], icon: 'image' },
-  { key: 'Other',       label: CATEGORY_DISPLAY.Other,         icon: 'check-square' },
+const AUTHOR_ART_CATEGORIES: ArmoryCategory[] = ['Figurines', 'Stickers', 'Posters'];
+type ArmoryFilter = 'All' | 'Author Art' | ArmoryCategory;
+const ARMORY_FILTERS: ArmoryFilter[] = [
+  'All', 'Books', 'Apparel', 'Accessories', 'Art Prints', 'Other', 'Author Art',
+];
+const ARMORY_SECTIONS: {
+  id: string;
+  number: string;
+  title: string;
+  category: ArmoryCategory | 'Author Art';
+  icon: string;
+  slots: { category: ArmoryCategory; title: string; icon: string }[];
+}[] = [
+  { id: 'books', number: '01', title: 'The books', category: 'Books', icon: 'file-text',
+    slots: [{ category: 'Books', title: 'Issued Books', icon: 'file-text' }] },
+  { id: 'apparel', number: '02', title: 'The uniforms', category: 'Apparel', icon: 'user',
+    slots: [{ category: 'Apparel', title: 'Uniforms', icon: 'user' }] },
+  { id: 'accessories', number: '03', title: 'Issued gear', category: 'Accessories', icon: 'award',
+    slots: [{ category: 'Accessories', title: 'Issued Gear', icon: 'award' }] },
+  { id: 'archives', number: '04', title: 'The archives', category: 'Art Prints', icon: 'image',
+    slots: [{ category: 'Art Prints', title: 'Archives', icon: 'image' }] },
+  { id: 'other', number: '05', title: 'Additional equipment', category: 'Other', icon: 'check-square',
+    slots: [{ category: 'Other', title: 'Additional Equipment', icon: 'check-square' }] },
+  { id: 'author-art', number: '06', title: 'Author Art', category: 'Author Art', icon: 'image',
+    slots: [
+      { category: 'Figurines', title: 'Figurines', icon: 'award' },
+      { category: 'Stickers', title: 'Stickers', icon: 'image' },
+      { category: 'Posters', title: 'Posters', icon: 'image' },
+    ] },
 ];
 
 type MemberLite = { uid: string; label: string };
@@ -116,6 +133,37 @@ function ProductPhoto({ path, style }: { path?: string; style: any }) {
   return <Image source={{ uri }} style={style} resizeMode="cover" {...(Platform.OS === 'web' ? { draggable: false } : {})} />;
 }
 
+function ComingSoonCard({ label, icon }: { label: string; icon: string }) {
+  return (
+    <View style={st.comingCard} accessibilityLabel={`${label}, coming soon`}>
+      <View style={st.comingFrameOuter}>
+        <ImageBackground
+          source={MARBLE}
+          style={st.comingArtwork}
+          imageStyle={st.comingArtworkTexture}
+          resizeMode="cover"
+        >
+          <View style={st.comingCornerTop}>
+            <Text style={st.comingCornerCode}>54</Text>
+            <View style={st.comingCornerRule} />
+            <Text style={st.comingCornerCode}>AT</Text>
+          </View>
+          <View style={st.comingMedallion}>
+            <Feather name={icon as any} size={42} color="rgba(212,168,83,0.88)" />
+          </View>
+          <Text style={st.comingLabel}>{label.toUpperCase()}</Text>
+          <View style={st.comingBottomRule} />
+          <Text style={st.comingSoon}>COMING SOON</Text>
+        </ImageBackground>
+      </View>
+      <View style={st.comingCardFooter}>
+        <Text style={st.comingFooterTitle}>{label}</Text>
+        <Text style={st.comingFooterMeta}>NO LISTING YET</Text>
+      </View>
+    </View>
+  );
+}
+
 interface FormState {
   productId: string | null;        // null = new product
   name: string;
@@ -125,7 +173,7 @@ interface FormState {
   artifact: boolean;
   photo: ArmoryPhotoPick | null;   // newly picked photo (replaces existing)
   existingPhotoPath?: string;
-  shopifyHandle: string;           // optional Shopify handle for buy-online matching
+  shopifyHandle: string;           // preserve legacy linkage when editing existing records
 }
 
 const emptyForm = (): FormState => ({
@@ -162,19 +210,14 @@ export default function UniformScreen() {
     return listenArmoryProducts(setProducts, () => {});
   }, [user]);
 
-  // Category filter pills + fold-open folder cards
-  const [catFilter, setCatFilter] = useState<'all' | ArmoryCategory>('all');
-  const [openProductId, setOpenProductId] = useState<string | null>(null);
-
-  const artifacts = products.filter(p => p.artifact);
-  const filteredArtifacts = catFilter === 'all'
-    ? artifacts
-    : artifacts.filter(p => p.category === catFilter);
-  const byCategory = (key: ArmoryCategory) =>
-    products.filter(p => !p.artifact && p.category === key);
-  const visibleCategories = catFilter === 'all'
-    ? CATEGORIES
-    : CATEGORIES.filter(c => c.key === catFilter);
+  // Filter pills map to the six visual collections below. Existing product
+  // documents stay in place; only their category determines their section.
+  const [catFilter, setCatFilter] = useState<ArmoryFilter>('All');
+  const visibleSections = catFilter === 'All'
+    ? ARMORY_SECTIONS
+    : ARMORY_SECTIONS.filter(section => section.category === catFilter);
+  const productsFor = (category: ArmoryCategory) =>
+    products.filter(product => product.category === category);
 
   const openAdd = () => setForm(emptyForm());
   const openEdit = (p: ArmoryProduct) => setForm({
@@ -182,165 +225,6 @@ export default function UniformScreen() {
     description: p.description ?? '', artifact: p.artifact, photo: null,
     existingPhotoPath: p.photoPath, shopifyHandle: p.shopifyHandle ?? '',
   });
-
-  // ── Shopify buy-online support ──
-  // The store catalog comes through the member-authed api-server relay; a
-  // product that matches a Shopify listing (stored handle or exact title)
-  // gets a buy button; everything else stays display-only ("issued, not
-  // sold"). Catalog fetch is best-effort — if the store is unreachable the
-  // Armory simply shows no buy buttons.
-  const [shopCatalog, setShopCatalog] = useState<ShopifyProduct[]>([]);
-  const [selectedVariant, setSelectedVariant] = useState<Record<string, string>>({});
-  const [buyingProductId, setBuyingProductId] = useState<string | null>(null);
-  useEffect(() => {
-    if (view !== 'armory' || !user) return;
-    let alive = true;
-    fetchShopifyProducts()
-      .then(list => { if (alive) setShopCatalog(list); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [view, user]);
-
-  const startCheckout = async (p: ArmoryProduct, variantId: string) => {
-    if (buyingProductId) return;
-    setBuyingProductId(p.id);
-    try {
-      const url = await createShopifyCheckout([{ variantId, quantity: 1 }]);
-      await WebBrowser.openBrowserAsync(url);
-    } catch (e: any) {
-      showAlert('Checkout unavailable', e?.message ?? 'Could not start checkout.');
-    } finally {
-      setBuyingProductId(null);
-    }
-  };
-
-  // ── In-app cart ──
-  // Cart so a member can claim several items in one Shopify checkout. Lines
-  // are keyed by variant; adding the same variant again bumps the quantity.
-  // Persisted per member (AsyncStorage) so it survives navigating away and
-  // app restarts. Payment still happens only on Shopify's hosted page.
-  const [cart, setCart] = useState<CartLine[]>([]);
-  const [cartOpen, setCartOpen] = useState(false);
-  const [cartCheckingOut, setCartCheckingOut] = useState(false);
-  // Don't persist until the saved cart has been loaded, or the initial
-  // empty state would wipe what's on disk.
-  const [cartLoadedForUid, setCartLoadedForUid] = useState<string | null>(null);
-  useEffect(() => {
-    const uid = user?.uid;
-    if (!uid) { setCart([]); setCartLoadedForUid(null); return; }
-    let alive = true;
-    loadCart(uid).then(lines => {
-      if (!alive) return;
-      setCart(lines);
-      setCartLoadedForUid(uid);
-    });
-    return () => { alive = false; };
-  }, [user?.uid]);
-  useEffect(() => {
-    if (!user?.uid || cartLoadedForUid !== user.uid) return;
-    saveCart(user.uid, cart);
-  }, [cart, user?.uid, cartLoadedForUid]);
-  // Once the live store catalog arrives, drop saved lines whose variant is no
-  // longer purchasable (product unlisted, variant removed, or sold out), and
-  // refresh the remaining lines' prices from the store — Shopify's hosted
-  // checkout charges the live price, so the cart must show it too. The save
-  // effect above persists the corrected prices for the next restart.
-  useEffect(() => {
-    if (!cartLoadedForUid || shopCatalog.length === 0) return;
-    const liveVariants = new Map(
-      shopCatalog.flatMap(p => purchasableVariants(p).map(v => [v.id, v] as const)),
-    );
-    setCart(prev => {
-      let changed = false;
-      const next: CartLine[] = [];
-      for (const l of prev) {
-        const v = liveVariants.get(l.variantId);
-        if (!v) { changed = true; continue; }  // no longer purchasable
-        const amount = Number(v.price.amount);
-        const livePrice = Number.isFinite(amount) ? `$${amount.toFixed(2)}` : l.price;
-        if (livePrice !== l.price) {
-          changed = true;
-          // Flag the line so the cart can tell the member the store
-          // corrected the price; cleared once they've seen the cart.
-          next.push({ ...l, price: livePrice, priceChanged: true });
-        } else {
-          next.push(l);
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [shopCatalog, cartLoadedForUid]);
-  // Once the member closes the cart they've seen the corrected prices —
-  // clear the "price updated" flags (the save effect persists the clear).
-  const cartWasOpen = React.useRef(false);
-  useEffect(() => {
-    if (cartWasOpen.current && !cartOpen) {
-      setCart(prev => prev.some(l => l.priceChanged)
-        ? prev.map(l => (l.priceChanged ? { ...l, priceChanged: false } : l))
-        : prev);
-    }
-    cartWasOpen.current = cartOpen;
-  }, [cartOpen]);
-  const cartCount = cart.reduce((n, l) => n + l.quantity, 0);
-  const cartTotal = useMemo(() => {
-    let total = 0;
-    let currency = '$';
-    for (const l of cart) {
-      const n = Number(l.price.replace(/[^0-9.]/g, ''));
-      if (Number.isFinite(n)) total += n * l.quantity;
-      if (l.price.trim().startsWith('$')) currency = '$';
-    }
-    return `${currency}${total.toFixed(2)}`;
-  }, [cart]);
-
-  const addToCart = (p: ArmoryProduct, variant: { id: string; title: string; price: { amount: string } }) => {
-    setCart(prev => {
-      const existing = prev.find(l => l.variantId === variant.id);
-      if (existing) {
-        return prev.map(l =>
-          l.variantId === variant.id ? { ...l, quantity: Math.min(20, l.quantity + 1) } : l,
-        );
-      }
-      const amount = Number(variant.price.amount);
-      return [...prev, {
-        variantId: variant.id,
-        quantity: 1,
-        productName: p.name,
-        variantTitle: variant.title === 'Default Title' ? '' : variant.title,
-        price: Number.isFinite(amount) ? `$${amount.toFixed(2)}` : p.price,
-      }];
-    });
-  };
-
-  const changeCartQty = (variantId: string, delta: number) => {
-    setCart(prev => prev
-      .map(l => l.variantId === variantId
-        ? { ...l, quantity: Math.min(20, l.quantity + delta) }
-        : l)
-      .filter(l => l.quantity >= 1));
-  };
-
-  const removeCartLine = (variantId: string) =>
-    setCart(prev => prev.filter(l => l.variantId !== variantId));
-
-  const checkoutCart = async () => {
-    if (cartCheckingOut || cart.length === 0) return;
-    setCartCheckingOut(true);
-    try {
-      const url = await createShopifyCheckout(
-        cart.map(l => ({ variantId: l.variantId, quantity: l.quantity })),
-      );
-      setCartOpen(false);
-      // Checkout is now in Shopify's hands — clear the local cart so the
-      // member doesn't accidentally re-buy the same lines later.
-      setCart([]);
-      await WebBrowser.openBrowserAsync(url);
-    } catch (e: any) {
-      showAlert('Checkout unavailable', e?.message ?? 'Could not start checkout.');
-    } finally {
-      setCartCheckingOut(false);
-    }
-  };
 
   const pickPhoto = async () => {
     const res = await ImagePicker.launchImageLibraryAsync({
@@ -354,7 +238,10 @@ export default function UniformScreen() {
   const saveForm = async () => {
     if (!form || !user || saving) return;
     if (!form.name.trim()) { showAlert('Missing name', 'Every piece of equipment needs a name.'); return; }
-    if (!form.price.trim()) { showAlert('Missing price', 'Enter a price (e.g. $45).'); return; }
+    if (!form.photo && !form.existingPhotoPath) {
+      showAlert('Image required', 'Choose an image before adding this Armory item.');
+      return;
+    }
     setSaving(true);
     try {
       const input = {
@@ -388,148 +275,49 @@ export default function UniformScreen() {
     );
   };
 
-  // Each product reads as a closed black file folder with an index tab; tap
-  // opens the folder to reveal the photo, description, and price — the same
-  // folder language used across the rest of the app.
-  const renderProduct = (p: ArmoryProduct) => {
-    const open = openProductId === p.id;
-    const shopMatch = open ? matchShopifyProduct(p, shopCatalog) : null;
-    const shopVariants = shopMatch ? purchasableVariants(shopMatch) : [];
-    // A lone "Default Title" variant means the product has no real options.
-    const showVariantPicker =
-      shopVariants.length > 1 ||
-      (shopVariants.length === 1 && shopVariants[0].title !== 'Default Title');
-    const chosenVariantId =
-      selectedVariant[p.id] && shopVariants.some(v => v.id === selectedVariant[p.id])
-        ? selectedVariant[p.id]
-        : shopVariants[0]?.id ?? null;
-    const buying = buyingProductId === p.id;
-    // For matched (buyable) products, the live store price is the honest one:
-    // it's what checkout will actually charge for the chosen variant.
-    const chosenVariant = shopVariants.find(v => v.id === chosenVariantId) ?? null;
-    const livePrice = chosenVariant ? formatVariantPrice(chosenVariant.price) : null;
-    const priceMismatch =
-      !!chosenVariant && !displayPriceMatches(p.price, chosenVariant.price);
-    return (
-      <View key={p.id} style={st.folderCardWrap}>
-        {/* The index tab sticking up out of the folder */}
-        <View style={st.folderCardTab}>
-          <Text style={st.folderCardTabText} numberOfLines={1}>
-            {(CATEGORY_DISPLAY[p.category] ?? p.category).toUpperCase()}
+  const renderProduct = (p: ArmoryProduct) => (
+    <View key={p.id} style={st.catalogCard}>
+      <View style={st.catalogArtFrame}>
+        <View style={st.catalogArtInner}>
+          <ProductPhoto path={p.photoPath} style={st.catalogPhoto} />
+        </View>
+        <View pointerEvents="none" style={st.frameTopMark}>
+          <Text style={st.frameTopMarkText}>54 AT COMMAND</Text>
+        </View>
+      </View>
+      <View style={st.catalogCardInfo}>
+        <View style={{ flex: 1 }}>
+          <Text style={st.catalogProductName}>{p.name}</Text>
+          <Text style={st.catalogProductType}>
+            {CATEGORY_DISPLAY[p.category] ?? p.category}
           </Text>
         </View>
-        <TouchableOpacity
-          style={[st.folderCard, open && st.folderCardOpen]}
-          onPress={() => setOpenProductId(open ? null : p.id)}
-          activeOpacity={0.85}
-          accessibilityLabel={open ? `Close ${p.name}` : `Open ${p.name}`}
-        >
-          <View style={st.folderCardHead}>
-            <Text style={st.productName} numberOfLines={2}>{p.name}</Text>
-            <View style={st.folderCardHeadRight}>
-              {!open && <Text style={st.productPrice}>{p.price}</Text>}
-              <Feather name={open ? 'chevron-up' : 'chevron-down'} size={15} color="rgba(212,168,83,0.7)" />
-            </View>
+        {isAdmin && (
+          <View style={st.catalogAdminActions}>
+            <TouchableOpacity
+              onPress={() => openEdit(p)}
+              hitSlop={8}
+              accessibilityLabel={`Edit ${p.name}`}
+            >
+              <Feather name="edit" size={16} color={GOLD} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => removeProduct(p)}
+              hitSlop={8}
+              accessibilityLabel={`Remove ${p.name}`}
+            >
+              <Feather name="trash-2" size={16} color="rgba(200,80,60,0.9)" />
+            </TouchableOpacity>
           </View>
-
-          {open && (
-            <View style={st.folderCardBody}>
-              <ProductPhoto path={p.photoPath} style={st.productPhotoLarge} />
-              {!!p.description && <Text style={st.productDesc}>{p.description}</Text>}
-              <View style={st.folderCardFoot}>
-                <Text style={st.productPriceLarge}>{livePrice ?? p.price}</Text>
-                <Text style={st.issuedTag}>
-                  {shopVariants.length > 0 ? 'ISSUED TO THE 54' : 'ISSUED, NOT SOLD'}
-                </Text>
-              </View>
-              {isAdmin && priceMismatch && (
-                <Text style={st.priceMismatchNote}>
-                  Listed price {p.price} differs from the store price {livePrice}. Members see the store price.
-                </Text>
-              )}
-
-              {shopVariants.length > 0 && (
-                <View style={st.buyBox}>
-                  {showVariantPicker && (
-                    <>
-                      <Text style={st.buyLabel}>SELECT OPTION</Text>
-                      <View style={st.variantRow}>
-                        {shopVariants.map(v => {
-                          const active = v.id === chosenVariantId;
-                          return (
-                            <TouchableOpacity
-                              key={v.id}
-                              style={[st.variantChip, active && st.variantChipActive]}
-                              onPress={() => setSelectedVariant(s => ({ ...s, [p.id]: v.id }))}
-                              activeOpacity={0.8}
-                              accessibilityLabel={`Select ${v.title}`}
-                            >
-                              <Text style={[st.variantChipText, active && st.variantChipTextActive]}>
-                                {v.title.toUpperCase()}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-                    </>
-                  )}
-                  <TouchableOpacity
-                    style={[st.buyBtn, buying && { opacity: 0.6 }]}
-                    onPress={() => chosenVariantId && startCheckout(p, chosenVariantId)}
-                    disabled={buying || !chosenVariantId}
-                    activeOpacity={0.85}
-                    accessibilityLabel={`Claim ${p.name}`}
-                  >
-                    {buying ? (
-                      <ActivityIndicator size="small" color={CREAM} />
-                    ) : (
-                      <Text style={st.buyBtnText}>CLAIM YOURS  →</Text>
-                    )}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[st.cartAddBtn, !chosenVariantId && { opacity: 0.5 }]}
-                    onPress={() => {
-                      const v = shopVariants.find(x => x.id === chosenVariantId);
-                      if (v) addToCart(p, v);
-                    }}
-                    disabled={!chosenVariantId}
-                    activeOpacity={0.85}
-                    accessibilityLabel={`Add ${p.name} to cart`}
-                  >
-                    <Feather name="plus" size={13} color={CREAM} />
-                    <Text style={st.cartAddBtnText}>ADD TO CART</Text>
-                  </TouchableOpacity>
-                  <Text style={st.buyHint}>Secure checkout opens in your browser.</Text>
-                </View>
-              )}
-              {isAdmin && (
-                <View style={st.productAdmin}>
-                  <TouchableOpacity
-                    onPress={() => openEdit(p)}
-                    hitSlop={8}
-                    accessibilityLabel={`Edit ${p.name}`}
-                    style={st.adminIconBtn}
-                  >
-                    <Feather name="edit" size={15} color="rgba(212,168,83,0.8)" />
-                    <Text style={st.adminIconText}>EDIT</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => removeProduct(p)}
-                    hitSlop={8}
-                    accessibilityLabel={`Remove ${p.name}`}
-                    style={st.adminIconBtn}
-                  >
-                    <Feather name="x" size={16} color="rgba(200,80,60,0.85)" />
-                    <Text style={[st.adminIconText, { color: 'rgba(200,80,60,0.85)' }]}>REMOVE</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          )}
-        </TouchableOpacity>
+        )}
       </View>
-    );
-  };
+      {!!p.description && <Text style={st.catalogDescription}>{p.description}</Text>}
+      <View style={st.displayOnlyMark}>
+        <Feather name="eye" size={12} color="rgba(212,168,83,0.75)" />
+        <Text style={st.displayOnlyText}>CATALOG DISPLAY · NO CHECKOUT</Text>
+      </View>
+    </View>
+  );
 
   // ── Issue Locker: issued records, grouped by kind ──
   // Admins can browse any member's locker; viewUid === null means "my locker".
@@ -731,28 +519,11 @@ export default function UniformScreen() {
                   <>
                     <Text style={st.pageTitleGold}>ARMORY INVENTORY</Text>
                     <Text style={st.pageSubtitle}>
-                      Every piece already yours to claim.
+                      A visual catalog of issued gear, books, archives, and author art.
                     </Text>
 
-                    {/* Cart bar — only when there is something in the cart */}
-                    {cartCount > 0 && (
-                      <TouchableOpacity
-                        style={st.cartBar}
-                        onPress={() => setCartOpen(true)}
-                        activeOpacity={0.85}
-                        accessibilityLabel={`Open cart, ${cartCount} items`}
-                      >
-                        <Feather name="shopping-bag" size={14} color={CREAM} />
-                        <Text style={st.cartBarText}>
-                          CART — {cartCount} {cartCount === 1 ? 'ITEM' : 'ITEMS'}
-                        </Text>
-                        <Text style={st.cartBarTotal}>{cartTotal}</Text>
-                      </TouchableOpacity>
-                    )}
-
-                    {/* Category filter pills */}
                     <View style={st.pillRow}>
-                      {(['all', ...ARMORY_CATEGORIES] as const).map(c => {
+                      {ARMORY_FILTERS.map(c => {
                         const active = catFilter === c;
                         return (
                           <TouchableOpacity
@@ -760,9 +531,12 @@ export default function UniformScreen() {
                             style={[st.pill, active && st.pillActive]}
                             onPress={() => setCatFilter(c)}
                             activeOpacity={0.8}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                            testID={`armory-filter-${c.toLowerCase().replace(/\s+/g, '-')}`}
                           >
                             <Text style={[st.pillText, active && st.pillTextActive]}>
-                              {c === 'all' ? 'ALL' : CATEGORY_DISPLAY[c].toUpperCase()}
+                              {c}
                             </Text>
                           </TouchableOpacity>
                         );
@@ -775,86 +549,40 @@ export default function UniformScreen() {
                         onPress={openAdd}
                         activeOpacity={0.85}
                         accessibilityLabel="Stock the Armory"
+                        testID="armory-stock-button"
                       >
                         <Feather name="plus" size={14} color={CREAM} />
                         <Text style={st.stockBtnText}>STOCK THE ARMORY</Text>
                       </TouchableOpacity>
                     )}
 
-                    <View style={st.authorArt}>
-                      <View style={st.authorArtHeader}>
-                        <Feather name="image" size={15} color={GOLD} />
-                        <Text style={st.authorArtTitle}>AUTHOR ART</Text>
-                      </View>
-                      <Text style={st.authorArtIntro}>
-                        Art featuring the author’s Jester persona.
-                      </Text>
-                      {[
-                        { title: 'FIGURINES', labels: ['Figurines'] },
-                        { title: 'STICKERS', labels: ['Stickers'] },
-                        { title: 'POSTERS', labels: ['Jester solo art', 'Jester with Foster'] },
-                      ].map(group => (
-                        <View key={group.title} style={st.authorArtGroup}>
-                          <Text style={st.authorArtGroupTitle}>{group.title}</Text>
-                          {group.labels.map(label => (
-                            <View key={label} style={st.authorArtPlaceholder}>
-                              <Text style={st.authorArtPlaceholderTitle}>{label}</Text>
-                              <Text style={st.authorArtPlaceholderNote}>
-                                No verified listing available. Not for purchase.
-                              </Text>
-                            </View>
-                          ))}
-                        </View>
-                      ))}
-                    </View>
-
-                    {products.length === 0 ? (
-                      <View style={st.armoryEmpty}>
-                        <Text style={st.armoryEmptyText}>
-                          THE ARMORY IS BEING STOCKED.{'\n'}CHECK BACK SOON.
-                        </Text>
-                      </View>
-                    ) : (
-                      <>
-                        {/* Featured collection */}
-                        {(catFilter === 'all' || artifacts.some(p => p.category === catFilter)) && (
-                          <View style={st.featured}>
-                            <Text style={st.featuredTitle}>ISSUED ARTIFACTS</Text>
-                            <Text style={st.featuredSub}>
-                              Exclusive signed and limited-edition pieces, issued to the 54.
+                    {visibleSections.map(section => (
+                      <View key={section.id} style={st.collectionSection}>
+                        <View style={st.collectionHeading}>
+                          <View style={st.collectionRule} />
+                          <View style={st.collectionHeadingCopy}>
+                            <Text style={st.collectionTitle}>
+                              {`${section.number} - ${section.title}`}
                             </Text>
-                            {filteredArtifacts.length === 0 ? (
-                              <View style={st.emptyRow}>
-                                <Feather name="award" size={18} color="rgba(212,168,83,0.35)" />
-                                <Text style={st.emptyRowText}>No artifacts are currently in the Armory.</Text>
-                              </View>
-                            ) : (
-                              filteredArtifacts.map(renderProduct)
-                            )}
                           </View>
-                        )}
+                          <View style={st.collectionRule} />
+                        </View>
 
-                        {/* Categories */}
-                        {visibleCategories.map(c => {
-                          const items = byCategory(c.key);
+                        {section.slots.map(slot => {
+                          const items = productsFor(slot.category);
                           return (
-                            <View key={c.key} style={st.category}>
-                              <View style={st.categoryHead}>
-                                <Feather name={c.icon as any} size={15} color={GOLD} />
-                                <Text style={st.categoryLabel}>{c.label.toUpperCase()}</Text>
-                              </View>
-                              {items.length === 0 ? (
-                                <View style={st.emptyRow}>
-                                  <Text style={st.emptyRowText}>NO ITEMS IN THE ARMORY. CHECK BACK SOON.</Text>
-                                </View>
-                              ) : (
-                                items.map(renderProduct)
+                            <View key={slot.category} style={st.collectionGroup}>
+                              {section.category === 'Author Art' && (
+                                <Text style={st.collectionGroupTitle}>{slot.title.toUpperCase()}</Text>
                               )}
+                              {items.length
+                                ? items.map(renderProduct)
+                                : <ComingSoonCard label={slot.title} icon={slot.icon} />}
                             </View>
                           );
                         })}
-                      </>
-                    )}
+                      </View>
+                    ))}
                   </>
                 ) : (
                   <>
@@ -966,106 +694,10 @@ export default function UniformScreen() {
                 </Text>
               </ScrollView>
 
-              {/* Floating cart button — stays visible while scrolling the Armory */}
-              {view === 'armory' && cartCount > 0 && (
-                <TouchableOpacity
-                  style={st.cartFab}
-                  onPress={() => setCartOpen(true)}
-                  activeOpacity={0.85}
-                  accessibilityLabel={`Open cart, ${cartCount} items`}
-                >
-                  <Feather name="shopping-bag" size={18} color={CREAM} />
-                  <View style={st.cartFabBadge}>
-                    <Text style={st.cartFabBadgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
-                  </View>
-                </TouchableOpacity>
-              )}
             </View>
           </>
         )}
       </View>
-
-      {/* ── Cart modal ── */}
-      <Modal visible={cartOpen} transparent animationType="fade" onRequestClose={() => setCartOpen(false)}>
-        <View style={st.modalBackdrop}>
-          <View style={st.modalCard}>
-            <Text style={st.modalTitle}>YOUR CART</Text>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {cart.length === 0 ? (
-                <Text style={st.cartEmptyText}>Your cart is empty.</Text>
-              ) : cart.map(l => (
-                <View key={l.variantId} style={st.cartLine}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={st.cartLineName} numberOfLines={2}>{l.productName}</Text>
-                    {!!l.variantTitle && (
-                      <Text style={st.cartLineVariant}>{l.variantTitle.toUpperCase()}</Text>
-                    )}
-                    <Text style={st.cartLinePrice}>{l.price}</Text>
-                    {l.priceChanged && (
-                      <Text style={st.cartPriceUpdated}>PRICE UPDATED BY THE STORE</Text>
-                    )}
-                  </View>
-                  <View style={st.cartQtyBox}>
-                    <TouchableOpacity
-                      onPress={() => changeCartQty(l.variantId, -1)}
-                      hitSlop={8}
-                      style={st.cartQtyBtn}
-                      accessibilityLabel={`Decrease quantity of ${l.productName}`}
-                    >
-                      <Feather name="minus" size={13} color={CREAM} />
-                    </TouchableOpacity>
-                    <Text style={st.cartQtyText}>{l.quantity}</Text>
-                    <TouchableOpacity
-                      onPress={() => changeCartQty(l.variantId, 1)}
-                      hitSlop={8}
-                      style={st.cartQtyBtn}
-                      accessibilityLabel={`Increase quantity of ${l.productName}`}
-                    >
-                      <Feather name="plus" size={13} color={CREAM} />
-                    </TouchableOpacity>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => removeCartLine(l.variantId)}
-                    hitSlop={8}
-                    accessibilityLabel={`Remove ${l.productName} from cart`}
-                  >
-                    <Feather name="x" size={15} color={CREAM} />
-                  </TouchableOpacity>
-                </View>
-              ))}
-
-              {cart.length > 0 && (
-                <View style={st.cartTotalRow}>
-                  <Text style={st.cartTotalLabel}>TOTAL</Text>
-                  <Text style={st.cartTotalValue}>{cartTotal}</Text>
-                </View>
-              )}
-
-              <TouchableOpacity
-                style={[st.primaryBtn, { marginTop: 14 }, (cartCheckingOut || cart.length === 0) && { opacity: 0.6 }]}
-                onPress={checkoutCart}
-                disabled={cartCheckingOut || cart.length === 0}
-                activeOpacity={0.85}
-                accessibilityLabel="Check out"
-              >
-                {cartCheckingOut
-                  ? <ActivityIndicator color={CREAM} />
-                  : <Text style={st.primaryBtnText}>CHECK OUT  →</Text>}
-              </TouchableOpacity>
-              {cart.length > 0 && (
-                <Text style={st.buyHint}>Secure checkout opens in your browser.</Text>
-              )}
-              <TouchableOpacity
-                style={st.modalCancel}
-                onPress={() => setCartOpen(false)}
-                activeOpacity={0.75}
-              >
-                <Text style={st.modalCancelText}>KEEP BROWSING</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
 
       {/* ── Admin: issue-equipment modal ── */}
       <Modal visible={issueOpen} transparent animationType="fade" onRequestClose={() => setIssueOpen(false)}>
@@ -1206,16 +838,6 @@ export default function UniformScreen() {
                   maxLength={200}
                 />
 
-                <Text style={st.fieldLabel}>PRICE</Text>
-                <TextInput
-                  style={st.input}
-                  value={form.price}
-                  onChangeText={t => setForm({ ...form, price: t })}
-                  placeholder="e.g. $45"
-                  placeholderTextColor="rgba(237,224,196,0.3)"
-                  maxLength={60}
-                />
-
                 <Text style={st.fieldLabel}>CATEGORY</Text>
                 <View style={st.chipWrap}>
                   {ARMORY_CATEGORIES.map(c => {
@@ -1228,7 +850,7 @@ export default function UniformScreen() {
                         activeOpacity={0.8}
                       >
                         <Text style={[st.chipText, active && st.chipTextActive]}>
-                          {CATEGORY_DISPLAY[c]}
+                          {c}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -1246,39 +868,14 @@ export default function UniformScreen() {
                   maxLength={2000}
                 />
 
-                <View style={st.switchRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={st.switchLabel}>ISSUED ARTIFACT</Text>
-                    <Text style={st.switchHint}>
-                      Signed or limited-edition — shown in the featured collection.
-                    </Text>
-                  </View>
-                  <Switch
-                    value={form.artifact}
-                    onValueChange={v => setForm({ ...form, artifact: v })}
-                    trackColor={{ false: '#333', true: 'rgba(212,168,83,0.6)' }}
-                    thumbColor={form.artifact ? GOLD : '#888'}
-                  />
-                </View>
-
-                <Text style={st.fieldLabel}>SHOPIFY HANDLE (OPTIONAL)</Text>
-                <TextInput
-                  style={st.input}
-                  value={form.shopifyHandle}
-                  onChangeText={t => setForm({ ...form, shopifyHandle: t })}
-                  placeholder="e.g. jesters-field-jacket"
-                  placeholderTextColor="rgba(237,224,196,0.3)"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  maxLength={255}
-                />
-                <Text style={st.photoHint}>
-                  Links this item to the online store for member purchase. Leave
-                  blank to match by exact product name — or to keep it display-only.
-                </Text>
-
-                <Text style={st.fieldLabel}>PHOTO</Text>
-                <TouchableOpacity style={st.photoBtn} onPress={pickPhoto} activeOpacity={0.85}>
+                <Text style={st.fieldLabel}>IMAGE REQUIRED</Text>
+                <TouchableOpacity
+                  style={st.photoBtn}
+                  onPress={pickPhoto}
+                  activeOpacity={0.85}
+                  accessibilityLabel="Choose Armory item image"
+                  testID="armory-photo-picker"
+                >
                   {form.photo ? (
                     <Image source={{ uri: form.photo.uri }} style={st.photoPreview} resizeMode="cover" />
                   ) : form.existingPhotoPath ? (
@@ -1290,9 +887,7 @@ export default function UniformScreen() {
                     </View>
                   )}
                 </TouchableOpacity>
-                {(form.photo || form.existingPhotoPath) && (
-                  <Text style={st.photoHint}>Tap the photo to replace it.</Text>
-                )}
+                <Text style={st.photoHint}>Choose an image, enter a name, then select its category.</Text>
 
                 <TouchableOpacity
                   style={[st.primaryBtn, { marginTop: 16, opacity: saving ? 0.6 : 1 }]}
@@ -1428,6 +1023,118 @@ const st = StyleSheet.create({
   pillActive: { backgroundColor: BUTTON_ACCENT_SOFT, borderColor: BUTTON_ACCENT },
   pillText: { color: CREAM, fontFamily: 'Inter_600SemiBold', fontSize: 10, letterSpacing: 1.5 },
   pillTextActive: { color: CREAM },
+  collectionSection: {
+    marginTop: 12, marginBottom: 14, padding: 10,
+    backgroundColor: 'rgba(4,3,1,0.92)',
+    borderWidth: 1, borderColor: 'rgba(212,168,83,0.4)',
+  },
+  collectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 4 },
+  collectionRule: { height: 1, flex: 1, backgroundColor: 'rgba(212,168,83,0.5)' },
+  collectionHeadingCopy: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  collectionNumber: {
+    color: GOLD, fontFamily: 'Inter_600SemiBold', fontSize: 9, letterSpacing: 1.4,
+  },
+  collectionTitle: {
+    color: CREAM, fontFamily: 'Cinzel_700Bold', fontSize: 12, letterSpacing: 1.2,
+    textTransform: 'uppercase',
+  },
+  collectionGroup: { marginTop: 9 },
+  collectionGroupTitle: {
+    color: 'rgba(212,168,83,0.78)', fontFamily: 'Cinzel_700Bold',
+    fontSize: 10, letterSpacing: 1.8, marginTop: 5, marginBottom: 3,
+  },
+  catalogCard: {
+    marginTop: 11, padding: 10,
+    backgroundColor: '#080704',
+    borderWidth: 1, borderColor: 'rgba(212,168,83,0.62)',
+  },
+  catalogArtFrame: {
+    width: '100%', padding: 5, borderWidth: 1,
+    borderColor: 'rgba(237,224,196,0.4)', backgroundColor: '#050403',
+  },
+  catalogArtInner: {
+    width: '100%', borderWidth: 2, borderColor: 'rgba(212,168,83,0.82)',
+    overflow: 'hidden', backgroundColor: '#100d07',
+  },
+  catalogPhoto: { width: '100%', height: 245, backgroundColor: '#100d07' },
+  frameTopMark: {
+    position: 'absolute', top: 10, left: 10, right: 10,
+    alignItems: 'center', paddingVertical: 4,
+    backgroundColor: 'rgba(0,0,0,0.78)',
+  },
+  frameTopMarkText: {
+    color: GOLD, fontFamily: 'Cinzel_700Bold', fontSize: 8, letterSpacing: 2.5,
+  },
+  catalogCardInfo: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 10,
+  },
+  catalogProductName: {
+    color: CREAM, fontFamily: 'Cinzel_700Bold', fontSize: 14, letterSpacing: 0.8,
+  },
+  catalogProductType: {
+    color: 'rgba(212,168,83,0.82)', fontFamily: 'Inter_600SemiBold',
+    fontSize: 9, letterSpacing: 1.7, textTransform: 'uppercase', marginTop: 4,
+  },
+  catalogAdminActions: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingHorizontal: 5 },
+  catalogDescription: {
+    color: 'rgba(237,224,196,0.68)', fontFamily: 'Inter_400Regular',
+    fontSize: 11, lineHeight: 16, marginTop: 8,
+  },
+  displayOnlyMark: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7,
+    borderTopWidth: 1, borderTopColor: 'rgba(212,168,83,0.25)',
+    marginTop: 10, paddingTop: 8,
+  },
+  displayOnlyText: {
+    color: 'rgba(212,168,83,0.78)', fontFamily: 'Inter_600SemiBold',
+    fontSize: 8, letterSpacing: 1.7,
+  },
+  comingCard: {
+    marginTop: 11, padding: 8, backgroundColor: '#070604',
+    borderWidth: 1, borderColor: 'rgba(212,168,83,0.58)',
+  },
+  comingFrameOuter: {
+    padding: 5, borderWidth: 1, borderColor: 'rgba(237,224,196,0.44)',
+    backgroundColor: '#080705',
+  },
+  comingArtwork: {
+    height: 218, alignItems: 'center', justifyContent: 'center',
+    overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(212,168,83,0.84)',
+    backgroundColor: '#100d07',
+  },
+  comingArtworkTexture: { opacity: 0.22 },
+  comingCornerTop: {
+    position: 'absolute', top: 12, left: 14, right: 14,
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+  },
+  comingCornerCode: {
+    color: 'rgba(212,168,83,0.92)', fontFamily: 'Cinzel_700Bold',
+    fontSize: 9, letterSpacing: 2,
+  },
+  comingCornerRule: { flex: 1, height: 1, backgroundColor: 'rgba(212,168,83,0.55)' },
+  comingMedallion: {
+    width: 88, height: 88, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: 'rgba(212,168,83,0.75)',
+    backgroundColor: 'rgba(0,0,0,0.63)',
+  },
+  comingLabel: {
+    color: CREAM, fontFamily: 'Cinzel_700Bold', fontSize: 12,
+    letterSpacing: 2.4, marginTop: 12,
+  },
+  comingBottomRule: { width: '42%', height: 1, backgroundColor: 'rgba(212,168,83,0.62)', marginTop: 9 },
+  comingSoon: {
+    color: GOLD, fontFamily: 'Inter_600SemiBold', fontSize: 8,
+    letterSpacing: 2.3, marginTop: 7,
+  },
+  comingCardFooter: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingTop: 9, paddingHorizontal: 2,
+  },
+  comingFooterTitle: { color: CREAM, fontFamily: 'Cinzel_700Bold', fontSize: 12, letterSpacing: 0.8 },
+  comingFooterMeta: {
+    color: 'rgba(212,168,83,0.65)', fontFamily: 'Inter_600SemiBold',
+    fontSize: 8, letterSpacing: 1.5,
+  },
   armoryEmpty: { alignItems: 'center', paddingVertical: 56, paddingHorizontal: 16 },
   armoryEmptyText: {
     color: 'rgba(237,224,196,0.45)', fontFamily: 'Inter_500Medium', fontSize: 11.5,

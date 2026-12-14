@@ -2427,10 +2427,29 @@ await test('only the admin can create/update/delete armory products', async () =
   await assertFails(setDoc(doc(alice(), 'armoryProducts/evil'), armoryProduct({ createdBy: 'alice' })));
   await assertFails(updateDoc(doc(alice(), 'armoryProducts/prod1'), { price: '$0' }));
   await assertFails(deleteDoc(doc(alice(), 'armoryProducts/prod1')));
-  await assertSucceeds(setDoc(doc(admin(), 'armoryProducts/new1'), armoryProduct()));
+  await assertSucceeds(setDoc(doc(admin(), 'armoryProducts/new1'),
+    armoryProduct({ photoPath: 'armoryProducts/new1/photo' })));
   await assertSucceeds(setDoc(doc(admin(), 'armoryProducts/prod1'),
     armoryProduct({ price: '$60', artifact: true })));
   await assertSucceeds(deleteDoc(doc(admin(), 'armoryProducts/prod1')));
+});
+
+await test('Armory accepts display-only author art categories without inventing a price', async () => {
+  await seedArmory();
+  for (const [id, category] of [
+    ['figurine', 'Figurines'],
+    ['sticker', 'Stickers'],
+    ['poster', 'Posters'],
+  ]) {
+    await assertSucceeds(setDoc(doc(admin(), `armoryProducts/${id}`),
+      armoryProduct({ category, price: '', photoPath: `armoryProducts/${id}/photo` })));
+  }
+});
+
+await test('new Armory items require a catalog image', async () => {
+  await seedArmory();
+  await assertFails(setDoc(doc(admin(), 'armoryProducts/no-photo'),
+    armoryProduct({ price: '' })));
 });
 
 await test('malformed armory products are rejected even for admin', async () => {
