@@ -251,9 +251,17 @@ export default function SystemScreen() {
         setUpdateMessage(`No compatible app update is published for this device (${updateChannel}, runtime ${updateRuntime}). Publishing the server does not publish an app update.`);
         return;
       }
-      await Updates.fetchUpdateAsync();
-      setUpdateMessage('Update ready. Restarting now…');
-      await Updates.reloadAsync();
+      const fetched = await Updates.fetchUpdateAsync();
+        if (!fetched.isNew) {
+          setUpdateMessage(
+            fetched.isRollBackToEmbedded
+              ? 'The update service requested the built-in app. No new app bundle was installed.'
+              : 'The update check found an update, but no new app bundle was downloaded. The current app remains installed.',
+          );
+          return;
+        }
+        setUpdateMessage('Update ready. Restarting now…');
+        await Updates.reloadAsync();
     } catch (error: unknown) {
       setUpdateMessage(error instanceof Error ? error.message : 'Could not check for an update. Try again.');
     } finally {
