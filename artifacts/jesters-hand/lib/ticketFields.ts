@@ -26,6 +26,7 @@ export const FIELDS: TicketField[] = [
   { id: 'street',     label: 'Street Name',     placeholder: 'Your nickname',                  multiline: false, height: 48  },
   { id: 'role',       label: 'Role',            placeholder: 'Your favorite role in the Joker Saga.', multiline: false, height: 48 },
   { id: 'state',      label: 'State',           placeholder: 'State',                          multiline: false, height: 48  },
+  { id: 'district',   label: 'District',        placeholder: 'Select district',                multiline: false, height: 48  },
   { id: 'country',    label: 'Country',         placeholder: 'Country',                        multiline: false, height: 48  },
   { id: 'firstjest',  label: 'First Jest',      placeholder: 'Who you are and what you do',    multiline: true,  height: 110 },
   { id: 'patterns',   label: 'Patterns',        placeholder: 'Your habits and hobbies',        multiline: true,  height: 110 },
@@ -46,6 +47,7 @@ export const JESTER_FIELDS: TicketField[] = [
   { id: 'street',     label: 'Street Name',     placeholder: 'Your nickname',                  multiline: false, height: 48  },
   { id: 'role',       label: 'Role',            placeholder: 'Your favorite role in the Joker Saga.', multiline: false, height: 48 },
   { id: 'state',      label: 'State',           placeholder: 'State',                          multiline: false, height: 48  },
+  { id: 'district',   label: 'District',        placeholder: 'Select district',                multiline: false, height: 48  },
   { id: 'country',    label: 'Country',         placeholder: 'Country',                        multiline: false, height: 48  },
   { id: 'firstjest',  label: 'First Jest',      placeholder: 'Who you are and what you do',    multiline: true,  height: 110 },
   { id: 'patterns',   label: 'First Dream',     placeholder: 'Origin',                         multiline: true,  height: 110 },
@@ -60,6 +62,9 @@ export const JESTER_FIELDS: TicketField[] = [
 ];
 
 export const JESTER_JOKER_ID = '00-00';
+
+export const DISTRICT_OPTIONS = ['Miami', 'Detroit', 'LA'] as const;
+export type TicketDistrict = typeof DISTRICT_OPTIONS[number];
 
 export function fieldsForJokerId(jokerId?: string | null): TicketField[] {
   return jokerId === JESTER_JOKER_ID ? JESTER_FIELDS : FIELDS;

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, ScrollView,
+  View, Text, TextInput, TouchableOpacity, ScrollView, Modal,
   StyleSheet, Dimensions, Platform, Image, Alert, ActivityIndicator,
   KeyboardAvoidingView,
 } from 'react-native';
@@ -17,7 +17,7 @@ import { listenOwnStats, DealMemberStats } from '@/lib/dealService';
 import { broadcastToActiveMembers } from '@/lib/notificationService';
 import WhisperNavIcon from '@/components/WhisperNavIcon';
 import BellNavIcon from '@/components/BellNavIcon';
-import { fieldsForJokerId, SUIT_GLYPHS, SUIT_GENRES } from '@/lib/ticketFields';
+import { DISTRICT_OPTIONS, fieldsForJokerId, SUIT_GLYPHS, SUIT_GENRES } from '@/lib/ticketFields';
 import { appWindow } from '@/lib/appWindow';
 import { fetchSeatActivitySummary, SeatActivitySummary } from '@/lib/activityService';
 import { SeatThermometer } from '@/components/SeatThermometer';
@@ -60,6 +60,7 @@ export default function TicketScreen() {
   const { user, jokerId, isAdmin } = useAuth();
 
   const [values,      setValues]      = useState<Record<string, string>>({});
+  const [districtPickerOpen, setDistrictPickerOpen] = useState(false);
   const [userPhoto,   setUserPhoto]   = useState<string | null>(null);
   const [adminPhoto,  setAdminPhoto]  = useState<string | null>(null);
   const [savedFlash,  setSavedFlash]  = useState(false);
@@ -436,19 +437,38 @@ export default function TicketScreen() {
             {fieldsForJokerId(jokerId).map(f => (
               <View key={f.id} style={s.fieldBlock}>
                 <Text style={s.fieldLabel}>{f.label}</Text>
-                <TextInput
-                  style={[
-                    s.input,
-                    f.multiline && { height: f.height, textAlignVertical: 'top', paddingTop: 12 },
-                    !unlocked && s.inputLocked,
-                  ]}
-                  value={values[f.id] || ''}
-                  onChangeText={t => setValues(v => ({ ...v, [f.id]: t }))}
-                  placeholder={f.placeholder}
-                  placeholderTextColor="rgba(237,224,196,0.3)"
-                  multiline={f.multiline}
-                  editable={unlocked}
-                />
+                {f.id === 'district' ? (
+                      <TouchableOpacity
+                        testID="ticket-district-picker"
+                        accessibilityRole="button"
+                        accessibilityLabel={`District: ${values.district || 'not selected'}`}
+                        accessibilityHint="Choose where you bought your bundle."
+                        accessibilityState={{ disabled: !unlocked }}
+                        style={[s.districtPicker, !unlocked && s.inputLocked]}
+                        onPress={() => setDistrictPickerOpen(true)}
+                        disabled={!unlocked}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[s.districtPickerText, !values.district && s.districtPickerPlaceholder]}>
+                          {values.district || f.placeholder}
+                        </Text>
+                        <Feather name="chevron-down" size={16} color={GOLD} />
+                      </TouchableOpacity>
+                    ) : (
+                      <TextInput
+                        style={[
+                          s.input,
+                          f.multiline && { height: f.height, textAlignVertical: 'top', paddingTop: 12 },
+                          !unlocked && s.inputLocked,
+                        ]}
+                        value={values[f.id] || ''}
+                        onChangeText={t => setValues(v => ({ ...v, [f.id]: t }))}
+                        placeholder={f.placeholder}
+                        placeholderTextColor="rgba(237,224,196,0.3)"
+                        multiline={f.multiline}
+                        editable={unlocked}
+                      />
+                    )}
               </View>
             ))}
 
@@ -475,7 +495,41 @@ export default function TicketScreen() {
       </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* ── Saved toast ── */}
+      <Modal
+            visible={districtPickerOpen}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setDistrictPickerOpen(false)}
+          >
+            <View style={s.districtModalBackdrop}>
+              <TouchableOpacity style={StyleSheet.absoluteFill} onPress={() => setDistrictPickerOpen(false)} activeOpacity={1} accessible={false} />
+              <View style={s.districtModalCard}>
+                <Text style={s.districtModalTitle}>SELECT DISTRICT</Text>
+                {DISTRICT_OPTIONS.map(district => {
+                  const selected = values.district === district;
+                  return (
+                    <TouchableOpacity
+                      key={district}
+                      testID={`ticket-district-option-${district.toLowerCase()}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      style={[s.districtOption, selected && s.districtOptionSelected]}
+                      onPress={() => {
+                        setValues(current => ({ ...current, district }));
+                        setDistrictPickerOpen(false);
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[s.districtOptionText, selected && s.districtOptionTextSelected]}>{district}</Text>
+                      {selected && <Feather name="check" size={16} color={BUTTON_ACCENT} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          </Modal>
+
+          {/* ── Saved toast ── */}
       {savedFlash && (
         <View style={[s.toast, { top: topInset + 11 }]}>
           <Feather name="check-circle" size={13} color="#FFD700" />
@@ -572,7 +626,22 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: BUTTON_ACCENT, color: CREAM,
     fontFamily: 'Cinzel_400Regular', fontSize: 13, paddingHorizontal: 14 },
 
-  // Bottom buttons
+  districtPicker: {
+        width: '100%', height: 48, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 8,
+        borderWidth: 1, borderColor: BUTTON_ACCENT, paddingHorizontal: 14,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+      },
+      districtPickerText: { color: CREAM, fontFamily: 'Cinzel_400Regular', fontSize: 13 },
+      districtPickerPlaceholder: { color: 'rgba(237,224,196,0.3)' },
+      districtModalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.82)', alignItems: 'center', justifyContent: 'center', padding: 24 },
+      districtModalCard: { width: '100%', maxWidth: 360, backgroundColor: '#0A0A0A', borderWidth: 1, borderColor: 'rgba(200,165,60,0.5)', borderRadius: 10, padding: 18 },
+      districtModalTitle: { color: CREAM, fontFamily: 'Cinzel_700Bold', fontSize: 11, letterSpacing: 2, textAlign: 'center', marginBottom: 12 },
+      districtOption: { minHeight: 48, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(212,168,83,0.4)', backgroundColor: 'rgba(0,0,0,0.55)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+      districtOptionSelected: { backgroundColor: BUTTON_ACCENT_SOFT, borderColor: BUTTON_ACCENT },
+      districtOptionText: { color: CREAM, fontFamily: 'Cinzel_400Regular', fontSize: 13 },
+      districtOptionTextSelected: { color: BUTTON_ACCENT },
+
+      // Bottom buttons
   bottomBtns: { flexDirection: 'row', gap: GAP, marginTop: 8 },
   reviewBtn:  { flex: 1, height: 52, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.6)',
     borderWidth: 1, borderColor: 'rgba(200,165,60,0.35)', alignItems: 'center', justifyContent: 'center' },

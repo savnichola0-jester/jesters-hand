@@ -551,6 +551,7 @@ export async function fetchInvestigation(
         d.role ? `Role: ${d.role}` : null,
         d.suit ? `SUITS: ${d.suit}` : null,
         d.state ? `State: ${d.state}` : null,
+        d.district ? `District: ${d.district}` : null,
         d.country ? `Country: ${d.country}` : null,
         d.firstjest ? `First jest: ${d.firstjest}` : null,
         d.coffee ? `Coffee: ${d.coffee}` : null,

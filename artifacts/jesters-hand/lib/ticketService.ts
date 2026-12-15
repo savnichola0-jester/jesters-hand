@@ -5,6 +5,7 @@
 import { doc, getDoc, setDoc, updateDoc, collection, query, where, orderBy, getDocs } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { deleteMediaObject, replitMediaPath, uploadMedia } from './mediaService';
+import type { TicketDistrict } from './ticketFields';
 
 export interface TicketData {
   jokerId?: string;
@@ -13,6 +14,7 @@ export interface TicketData {
   role?: string;
   suit?: string;
   state?: string;
+  district?: TicketDistrict;
   country?: string;
   firstjest?: string;
   patterns?: string;
