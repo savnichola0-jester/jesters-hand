@@ -33,7 +33,7 @@ const ROLE_IMAGES: Record<string, number> = {
 const BANKS: ContentBank[] = ['trivia', 'prompts', 'responses'];
 const MODE_COPY: Record<GameMode, { title: string; detail: string }> = {
   trivia: { title: 'TRIVIA', detail: 'A private table. A fresh shuffled question deck. Play solo or invite your crew.' },
-  cards: { title: 'JOKERS COH', detail: 'A rotating judge. Secret responses. One winning card each round.' },
+  cards: { title: 'JOKERS CAH', detail: 'A rotating judge. Secret responses. One winning card each round.' },
   recruit: { title: 'RECRUIT', detail: 'Hold your role close. Question the table, lock your guesses, then reveal.' },
 };
 
