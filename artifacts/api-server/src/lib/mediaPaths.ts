@@ -4,6 +4,7 @@ export type MediaPath =
   | { kind: "target-photo"; uid: string }
   | { kind: "chat-photo"; uid: string }
   | { kind: "dossier-photo"; uid: string }
+  | { kind: "vault-audio"; entryId: string; trackId: string }
   | { kind: "vault-file"; entryId: string; fileName: string };
 
 const UID = /^[A-Za-z0-9:_-]{1,128}$/;
@@ -53,7 +54,38 @@ export function validateMediaPath(path: string): MediaPath | null {
   ) {
     return { kind: "vault-file", entryId: parts[1]!, fileName: parts[2]! };
   }
+  if (
+    parts.length === 4 &&
+    parts[0] === "vault" &&
+    ENTRY_ID.test(parts[1]!) &&
+    parts[2] === "audio" &&
+    /^(opening-credits|closing-credits|chapter-(0[1-9]|[1-3][0-9]|4[0-4]))\.mp3$/.test(parts[3]!)
+  ) {
+    return {
+      kind: "vault-audio",
+      entryId: parts[1]!,
+      trackId: parts[3]!.slice(0, -4),
+    };
+  }
   return null;
+}
+
+export function isJestersWhisperEntry(entry: {
+  title?: unknown;
+  section?: unknown;
+}): boolean {
+  const title = typeof entry.title === "string"
+    ? entry.title.replace(/[’‘]/g, "'").trim().toLowerCase()
+    : "";
+  return title === "jester's whisper" && entry.section === "stack";
+}
+
+export function isPublishedJestersWhisperEntry(entry: {
+  title?: unknown;
+  section?: unknown;
+  status?: unknown;
+}): boolean {
+  return entry.status === "published" && isJestersWhisperEntry(entry);
 }
 
 export function isVaultCoverPath(path: MediaPath): boolean {

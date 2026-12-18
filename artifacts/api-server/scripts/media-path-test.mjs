@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import {
   isCurrentReplitVaultObject,
+  isJestersWhisperEntry,
+  isPublishedJestersWhisperEntry,
   isVaultCoverPath,
   validateMediaPath,
 } from "../src/lib/mediaPaths.ts";
+import { parseByteRange } from "../src/lib/mediaRange.ts";
 import {
   appStorageAttachmentPathFor,
   attachmentPathFor,
@@ -75,6 +78,39 @@ assert.deepEqual(validateMediaPath("vault/entry_1/cover-mabc1234-k9x7p2q1"), {
   entryId: "entry_1",
   fileName: "cover-mabc1234-k9x7p2q1",
 });
+assert.deepEqual(validateMediaPath("vault/C34jzVg0e9a9SVdeJqbL/audio/opening-credits.mp3"), {
+  kind: "vault-audio",
+  entryId: "C34jzVg0e9a9SVdeJqbL",
+  trackId: "opening-credits",
+});
+assert.deepEqual(validateMediaPath("vault/entry_1/audio/chapter-44.mp3"), {
+  kind: "vault-audio",
+  entryId: "entry_1",
+  trackId: "chapter-44",
+});
+assert.equal(isJestersWhisperEntry({ title: "Jester's Whisper", section: "stack" }), true);
+assert.equal(isJestersWhisperEntry({ title: "Jester’s Whisper", section: "stack" }), true);
+assert.equal(isJestersWhisperEntry({ title: "Jester's Whisper Blueprint", section: "margins" }), false);
+assert.equal(isPublishedJestersWhisperEntry({
+  title: "Jester's Whisper",
+  section: "stack",
+  status: "published",
+}), true);
+assert.equal(isPublishedJestersWhisperEntry({
+  title: "Jester's Whisper",
+  section: "stack",
+  status: "hidden",
+}), false);
+
+assert.deepEqual(parseByteRange(undefined, 100), { kind: "none" });
+assert.deepEqual(parseByteRange("bytes=0-9", 100), { kind: "partial", start: 0, end: 9 });
+assert.deepEqual(parseByteRange("bytes=90-", 100), { kind: "partial", start: 90, end: 99 });
+assert.deepEqual(parseByteRange("bytes=-10", 100), { kind: "partial", start: 90, end: 99 });
+assert.deepEqual(parseByteRange("bytes=90-200", 100), { kind: "partial", start: 90, end: 99 });
+assert.equal(parseByteRange("bytes=100-", 100).kind, "invalid");
+assert.equal(parseByteRange("bytes=10-2", 100).kind, "invalid");
+assert.equal(parseByteRange("bytes=0-1,5-6", 100).kind, "invalid");
+assert.equal(parseByteRange("bytes=-0", 100).kind, "invalid");
 const versionedCover = validateMediaPath("vault/entry_1/cover-mabc1234-k9x7p2q1");
 assert.ok(versionedCover);
 assert.equal(isVaultCoverPath(versionedCover), true);
@@ -97,6 +133,10 @@ for (const invalid of [
   "vault/entry/file-BAD-case",
   "vault/entry/cover-anything",
   "vault/entry/cover-mabc1234-k9x7p2q1/extra",
+  "vault/entry/audio/chapter-45.mp3",
+  "vault/entry/audio/chapter-1.mp3",
+  "vault/entry/audio/chapter-01.wav",
+  "vault/entry/audio/../chapter-01.mp3",
   "vault/entry%2Fother/file",
 ]) {
   assert.equal(validateMediaPath(invalid), null, invalid);

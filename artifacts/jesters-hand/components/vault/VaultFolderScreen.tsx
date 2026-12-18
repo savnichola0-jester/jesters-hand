@@ -25,6 +25,7 @@ import {
 } from '@/lib/vaultService';
 import VaultViewer from '@/components/vault/VaultViewer';
 import VaultDiscussion from '@/components/vault/VaultDiscussion';
+import JestersWhisperPlayer from '@/components/vault/JestersWhisperPlayer';
 import WhisperNavIcon from '@/components/WhisperNavIcon';
 import { confirmAction, showAlert } from '@/lib/confirm';
 import { decoderHashOf } from '@/lib/sha256';
@@ -244,6 +245,7 @@ export default function VaultFolderScreen({ config }: { config: FolderConfig }) 
 
   // ── Viewer ──
   const [viewing, setViewing] = useState<VaultEntry | null>(null);
+  const [audioEntryId, setAudioEntryId] = useState<string | null>(null);
   // Keep the open entry live so reactions/comment counts update in the viewer.
   const liveViewing = viewing ? (entries.find(e => e.id === viewing.id) ?? viewing) : null;
 
@@ -586,16 +588,42 @@ export default function VaultFolderScreen({ config }: { config: FolderConfig }) 
             ) : null}
           </View>
         </View>
-        <TouchableOpacity style={s.viewBtn} onPress={() => openEntry(item)} activeOpacity={0.85}>
-          {isLocked(item) ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              <Feather name="lock" size={13} color={GOLD} />
-              <Text style={s.viewBtnText}>DECODE TO UNLOCK</Text>
-            </View>
-          ) : (
-            <Text style={s.viewBtnText}>{def.viewBtn}</Text>
-          )}
-        </TouchableOpacity>
+        {user && config.name === 'Vault' && item.section === 'stack' && item.title === "Jester's Whisper" && item.status === 'published' ? (
+          <View style={s.entryActions}>
+            <TouchableOpacity style={[s.viewBtn, s.entryAction]} onPress={() => openEntry(item)} activeOpacity={0.85}>
+              {isLocked(item) ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                  <Feather name="lock" size={13} color={GOLD} />
+                  <Text style={s.viewBtnText}>DECODE TO UNLOCK</Text>
+                </View>
+              ) : (
+                <Text style={s.viewBtnText}>{def.viewBtn}</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              testID="jester-whisper-open-player"
+              accessibilityRole="button"
+              accessibilityLabel="Open Jester's Whisper audiobook"
+              style={[s.viewBtn, s.entryAction, s.audioAction]}
+              onPress={() => setAudioEntryId(item.id)}
+              activeOpacity={0.85}
+            >
+              <Feather name="headphones" size={14} color={BUTTON_ACCENT} />
+              <Text style={s.viewBtnText}>AUDIOBOOK</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity style={s.viewBtn} onPress={() => openEntry(item)} activeOpacity={0.85}>
+            {isLocked(item) ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <Feather name="lock" size={13} color={GOLD} />
+                <Text style={s.viewBtnText}>DECODE TO UNLOCK</Text>
+              </View>
+            ) : (
+              <Text style={s.viewBtnText}>{def.viewBtn}</Text>
+            )}
+          </TouchableOpacity>
+        )}
       </View>
     );
   };
@@ -697,6 +725,11 @@ export default function VaultFolderScreen({ config }: { config: FolderConfig }) 
         notice={config.notice}
         fallbackContentType={viewing && sectionById(viewing.section).fileKind === 'image' ? 'image/jpeg' : undefined}
         onClose={() => setViewing(null)}
+      />
+      <JestersWhisperPlayer
+        visible={!!audioEntryId && !!user}
+        entryId={audioEntryId ?? ''}
+        onClose={() => setAudioEntryId(null)}
       />
 
       {/* ── Overall book/saga review ── */}
@@ -1133,6 +1166,9 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   viewBtnText: { color: BUTTON_ACCENT, fontFamily: 'Cinzel_700Bold', fontSize: 11.5, letterSpacing: 2 },
+  entryActions: { flexDirection: 'row', gap: 8 },
+  entryAction: { flex: 1, flexDirection: 'row', gap: 6 },
+  audioAction: { borderColor: 'rgba(212,168,83,0.75)' },
 
   actionBtn: {
     height: 50, borderRadius: 10, marginTop: 10,

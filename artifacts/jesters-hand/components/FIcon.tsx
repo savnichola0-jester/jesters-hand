@@ -85,6 +85,21 @@
   'rotate-ccw': (
     <><Polyline points="1 4 1 10 7 10" /><Path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></>
   ),
+  'rotate-cw': (
+    <><Polyline points="23 4 23 10 17 10" /><Path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10" /></>
+  ),
+  'headphones': (
+    <><Path d="M3 14v-3a9 9 0 0 1 18 0v3" /><Path d="M3 14h3v7H5a2 2 0 0 1-2-2v-5z" /><Path d="M18 14h3v5a2 2 0 0 1-2 2h-1v-7z" /></>
+  ),
+  'volume-2': (
+    <><Polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><Path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><Path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></>
+  ),
+  'play': (
+    <><Polygon points="5 3 19 12 5 21 5 3" /></>
+  ),
+  'pause': (
+    <><Rect x="6" y="4" width="4" height="16" /><Rect x="14" y="4" width="4" height="16" /></>
+  ),
   'refresh-cw': (
     <><Polyline points="23 4 23 10 17 10" /><Polyline points="1 20 1 14 7 14" /><Path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></>
   ),

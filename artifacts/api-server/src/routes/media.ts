@@ -4,7 +4,10 @@ import { Router, type IRouter, type Request } from "express";
 import { Transform } from "node:stream";
 import { actorFor, readMemberDocument as readDocument, type MemberActor as Actor } from "../lib/memberActor";
 import { dossierPhotoPublished } from "../lib/dossierAccess";
+import { parseByteRange } from "../lib/mediaRange";
 import {
+  isJestersWhisperEntry,
+  isPublishedJestersWhisperEntry,
   isCurrentReplitVaultObject,
   isVaultCoverPath,
   validateMediaPath,
@@ -41,6 +44,7 @@ const VAULT_TYPES = new Set([
 ]);
 const PHOTO_LIMIT = 10 * 1024 * 1024;
 const VAULT_LIMIT = 100 * 1024 * 1024;
+const VAULT_AUDIO_LIMIT = 100 * 1024 * 1024;
 
 function logicalPathParam(value: unknown): string | null {
   if (typeof value === "string") return value;
@@ -88,52 +92,54 @@ function fileFor(path: string): File {
   return storage.bucket(bucket).file(name);
 }
 
+async function signedPrivateObjectReadUrl(
+  bucket: string,
+  name: string,
+): Promise<string> {
+  const response = await fetch(`${SIDE_CAR}/object-storage/signed-object-url`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      bucket_name: bucket,
+      object_name: name,
+      method: "GET",
+      expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`Storage URL signing failed (${response.status})`);
+  const result: unknown = await response.json();
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("signed_url" in result) ||
+    typeof result.signed_url !== "string"
+  ) {
+    throw new Error("Storage returned an invalid signed URL");
+  }
+  const url = new URL(result.signed_url);
+  if (url.protocol !== "https:") throw new Error("Storage signed URL must use HTTPS");
+  return url.href;
+}
+
 // Public installation is intentionally unauthenticated. The object name is fixed:
 // callers cannot use this route to read other members' private App Storage files.
-router.get("/install/android.apk", async (req, res) => {
+// Redirect the large download to a short-lived signed URL so the API never
+// proxies hundreds of megabytes of APK data.
+router.get("/install/android.apk", async (_req, res) => {
   try {
-    const file = fileFor("releases/android/current.apk");
+    const logicalPath = "releases/android/current.apk";
+    const { bucket, name } = privateObjectLocation(logicalPath);
+    const file = storage.bucket(bucket).file(name);
     const [metadata] = await file.getMetadata();
     const size = Number(metadata.size);
     if (!Number.isSafeInteger(size) || size <= 0) throw new Error("Invalid APK size");
-    res.setHeader("Content-Type", "application/vnd.android.package-archive");
-    res.setHeader("Content-Disposition", 'attachment; filename="jesters-hand.apk"');
-    res.setHeader("Accept-Ranges", "bytes");
-    res.setHeader("Cache-Control", "no-store");
-    const range = req.headers.range;
-    let start = 0;
-    let end = size - 1;
-    if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (!match || (!match[1] && !match[2])) {
-        res.setHeader("Content-Range", `bytes */${size}`);
-        return void res.status(416).end();
-      }
-      if (!match[1]) {
-        const suffix = Number(match[2]);
-        if (!Number.isSafeInteger(suffix) || suffix <= 0) {
-          res.setHeader("Content-Range", `bytes */${size}`);
-          return void res.status(416).end();
-        }
-        start = Math.max(0, size - suffix);
-      } else {
-        start = Number(match[1]);
-        if (match[2]) end = Number(match[2]);
-      }
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
-          start >= size || start > end) {
-        res.setHeader("Content-Range", `bytes */${size}`);
-        return void res.status(416).end();
-      }
-      end = Math.min(end, size - 1);
-      res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
-      res.status(206);
+    if (metadata.contentType !== "application/vnd.android.package-archive") {
+      throw new Error("Stored installer has an invalid content type");
     }
-    res.setHeader("Content-Length", String(end - start + 1));
-    if (req.method === "HEAD") return void res.end();
-    file.createReadStream({ start, end })
-      .on("error", () => res.destroy())
-      .pipe(res);
+    const url = await signedPrivateObjectReadUrl(bucket, name);
+    res.setHeader("Cache-Control", "no-store");
+    return void res.redirect(302, url);
   } catch (error) {
     if ((error as { code?: number }).code === 404) {
       return void res.status(503).send("Android installer is not available");
@@ -143,6 +149,7 @@ router.get("/install/android.apk", async (req, res) => {
 });
 
 function uploadLimit(path: MediaPath): number {
+  if (path.kind === "vault-audio") return VAULT_AUDIO_LIMIT;
   return path.kind === "vault-file" && !isVaultCoverPath(path)
     ? VAULT_LIMIT
     : PHOTO_LIMIT;
@@ -150,6 +157,7 @@ function uploadLimit(path: MediaPath): number {
 
 function allowedContentType(path: MediaPath, type: string): boolean {
   if (path.kind === "chat-photo") return CHAT_PHOTO_TYPES.has(type);
+  if (path.kind === "vault-audio") return type === "audio/mpeg";
   if (path.kind === "vault-file") {
     return isVaultCoverPath(path) ? PHOTO_TYPES.has(type) : VAULT_TYPES.has(type);
   }
@@ -172,6 +180,19 @@ async function checkVaultReadAccess(
   path: MediaPath,
   logicalPath: string,
 ): Promise<boolean> {
+  if (path.kind === "vault-audio") {
+    const entry = await readDocument(
+      actor.base,
+      actor.oauth,
+      `vault/${encodeURIComponent(path.entryId)}`,
+    );
+    if (!entry?.fields) return false;
+    return isPublishedJestersWhisperEntry({
+      title: entry.fields["title"]?.stringValue,
+      section: entry.fields["section"]?.stringValue,
+      status: entry.fields["status"]?.stringValue,
+    });
+  }
   if (path.kind !== "vault-file") return false;
   const entry = await readDocument(
     actor.base,
@@ -201,6 +222,23 @@ router.post("/media/upload", async (req, res) => {
   const actor = await actorFor(req);
   if (!actor) return void res.status(403).json({ error: "active member required" });
   if (!mayWrite(parsedPath, actor)) return void res.status(403).json({ error: "forbidden" });
+  if (parsedPath.kind === "vault-audio") {
+    try {
+      const entry = await readDocument(
+        actor.base,
+        actor.oauth,
+        `vault/${encodeURIComponent(parsedPath.entryId)}`,
+      );
+      if (!entry?.fields || !isJestersWhisperEntry({
+        title: entry.fields["title"]?.stringValue,
+        section: entry.fields["section"]?.stringValue,
+      })) {
+        return void res.status(403).json({ error: "Jester's Whisper Vault entry required" });
+      }
+    } catch {
+      return void res.status(500).json({ error: "media upload failed" });
+    }
+  }
 
   const contentType = (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
   const limit = uploadLimit(parsedPath);
@@ -212,7 +250,9 @@ router.post("/media/upload", async (req, res) => {
     req.resume();
     return void res.status(413).json({ error: "media exceeds size limit" });
   }
-  const token = ["vault-file", "dossier-photo"].includes(parsedPath.kind) ? null : randomBytes(32).toString("base64url");
+  const token = ["vault-file", "vault-audio", "dossier-photo"].includes(parsedPath.kind)
+    ? null
+    : randomBytes(32).toString("base64url");
   try {
     const file = fileFor(path);
     const oldGeneration = await currentGeneration(file);
@@ -233,7 +273,11 @@ router.post("/media/upload", async (req, res) => {
       metadata: {
         contentType,
         cacheControl: "private, no-store",
-        ...(token ? { metadata: { mediaToken: token } } : {}),
+        ...(token
+          ? { metadata: { mediaToken: token } }
+          : parsedPath.kind === "vault-audio"
+            ? { metadata: {} }
+            : {}),
       },
     });
     try {
@@ -299,7 +343,7 @@ router.get("/media/public/*logicalPath", async (req, res) => {
 router.get("/media/private", async (req, res) => {
   const path = pathQuery(req);
   const parsedPath = path ? validateMediaPath(path) : null;
-  if (!path || !parsedPath || !["vault-file", "dossier-photo"].includes(parsedPath.kind)) {
+  if (!path || !parsedPath || !["vault-file", "vault-audio", "dossier-photo"].includes(parsedPath.kind)) {
     return void res.status(400).json({ error: "invalid media path" });
   }
   const actor = await actorFor(req);
@@ -314,8 +358,33 @@ router.get("/media/private", async (req, res) => {
     const file = fileFor(path);
     const [metadata] = await file.getMetadata();
     res.setHeader("Content-Type", metadata.contentType ?? "application/octet-stream");
-    if (metadata.size) res.setHeader("Content-Length", String(metadata.size));
     res.setHeader("Cache-Control", "private, no-store");
+    if (parsedPath.kind === "vault-audio") {
+      const size = Number(metadata.size);
+      if (!Number.isSafeInteger(size) || size <= 0) {
+        return void res.status(500).json({ error: "invalid audio object size" });
+      }
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range");
+      const range = parseByteRange(req.headers.range, size);
+      if (range.kind === "invalid") {
+        res.setHeader("Content-Range", `bytes */${size}`);
+        return void res.status(416).end();
+      }
+      if (range.kind === "partial") {
+        res.status(206);
+        res.setHeader("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+        res.setHeader("Content-Length", String(range.end - range.start + 1));
+        file.createReadStream({ start: range.start, end: range.end })
+          .on("error", () => res.destroy())
+          .pipe(res);
+        return;
+      }
+      res.setHeader("Content-Length", String(size));
+      file.createReadStream().on("error", () => res.destroy()).pipe(res);
+      return;
+    }
+    if (metadata.size) res.setHeader("Content-Length", String(metadata.size));
     file.createReadStream().on("error", () => res.destroy()).pipe(res);
   } catch (error) {
     if ((error as { code?: number }).code === 404) return void res.status(404).end();
